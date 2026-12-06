@@ -1,13 +1,17 @@
 package dev.uzukip.launcher.data
 
 import android.content.Context
+import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import dev.uzukip.launcher.BuildConfig
 import dev.uzukip.launcher.diagnostics.CrashLogStore
 import dev.uzukip.launcher.model.AppCategory
+import dev.uzukip.launcher.model.CustomIconOverride
 import dev.uzukip.launcher.model.DockPage
 import dev.uzukip.launcher.model.DrawerFolder
+import dev.uzukip.launcher.model.HomeFolderItem
 import dev.uzukip.launcher.model.HomeShortcutItem
+import dev.uzukip.launcher.model.HomeWidgetItem
 import dev.uzukip.launcher.model.IconShape
 import dev.uzukip.launcher.model.LauncherSettings
 import dev.uzukip.launcher.model.ThemeMode
@@ -19,6 +23,7 @@ import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import kotlin.math.abs
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -42,13 +47,23 @@ data class PetalBackupPayload(
     val drawerFolders: List<DrawerFolder> = emptyList(),
     val customCategoryOrder: Map<String, List<String>> = emptyMap(),
     val categoryOverrides: Map<String, String> = emptyMap(),
-    val hiddenPackages: List<String> = emptyList()
+    val hiddenPackages: List<String> = emptyList(),
+    val homeFolders: List<HomeFolderItem> = emptyList(),
+    val appLabelOverrides: Map<String, String> = emptyMap(),
+    val appIconOverrides: Map<String, CustomIconOverride> = emptyMap()
 )
 
 data class BackupRestoreResult(
     val source: String,
     val payload: PetalBackupPayload,
     val summary: String
+)
+
+internal data class SqliteExtractResult(
+    val categoryOverrides: Map<String, String>,
+    val drawerFolders: List<DrawerFolder>,
+    val homeFolders: List<HomeFolderItem>,
+    val dockPackages: List<String>
 )
 
 object LauncherBackupManager {
@@ -64,6 +79,8 @@ object LauncherBackupManager {
     }
 
     private val packageNameRegex = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+$")
+    private val inlinePackageColumns = setOf("packages", "packagenames", "package_names")
+    private val homeContainers = setOf("desktop", "hotseat", "-100", "-101")
 
     fun exportBackup(
         state: PersistedLauncherState,
@@ -73,9 +90,12 @@ object LauncherBackupManager {
             settings = state.settings,
             dockPages = state.dockPages,
             homeShortcuts = state.homeShortcuts,
+            homeFolders = state.homeFolders,
             drawerFolders = state.drawerFolders,
             customCategoryOrder = state.customCategoryOrder,
-            categoryOverrides = state.categoryOverrides.mapValues { it.value.id },
+            categoryOverrides = state.categoryOverrides,
+            appLabelOverrides = state.appLabelOverrides,
+            appIconOverrides = state.appIconOverrides,
             hiddenPackages = state.hiddenPackages.sorted()
         )
         val petalJson = json.encodeToString(payload)
@@ -164,8 +184,9 @@ object LauncherBackupManager {
         entries: Map<String, ByteArray>
     ): BackupRestoreResult {
         var settings = currentState.settings
-        val categoryOverrides = currentState.categoryOverrides.mapValues { it.value.id }.toMutableMap()
+        val categoryOverrides = currentState.categoryOverrides.toMutableMap()
         val importedFolders = mutableListOf<DrawerFolder>()
+        val importedHomeFolders = mutableListOf<HomeFolderItem>()
         val dockPackages = mutableListOf<String>()
         var importedPrefsCount = 0
         var importedCatCount = 0
@@ -198,25 +219,30 @@ object LauncherBackupManager {
                     }
                 }
                 lower.endsWith(".db") || lower.endsWith(".sqlite") || lower.endsWith(".sqlite3") || isSqliteHeader(bytes) -> {
-                    val dbCount = runCatching {
-                        extractFromSqlite(
-                            context = context,
-                            bytes = bytes,
-                            installedPackages = installedPackages,
-                            categoryOverrides = categoryOverrides,
-                            folders = importedFolders,
-                            dockPackages = dockPackages
-                        )
+                    runCatching {
+                        extractFromSqlite(context, bytes, installedPackages)
                     }.onFailure { err ->
                         CrashLogStore.log("Backup", "SQLite parse failed for $name", err)
-                    }.getOrDefault(0)
-                    importedCatCount += dbCount
+                    }.getOrNull()?.let { extracted ->
+                        categoryOverrides.putAll(extracted.categoryOverrides)
+                        importedCatCount += extracted.categoryOverrides.size
+                        importedFolders.addAll(extracted.drawerFolders)
+                        importedHomeFolders.addAll(extracted.homeFolders)
+                        dockPackages.addAll(extracted.dockPackages)
+                    }
                 }
             }
         }
 
-        val mergedFolders = (currentState.drawerFolders + importedFolders)
-            .distinctBy { "${it.categoryId}:${it.name.lowercase()}" }
+        val drawerFolders = mergeImportedDrawerFolders(importedFolders)
+        val mergedFolders = (currentState.drawerFolders + drawerFolders).distinctBy(::drawerFolderKey)
+        val homeFolders = importedHomeFolders.distinctBy(::homeFolderKey)
+        val existingHomeFolderKeys = currentState.homeFolders.mapTo(mutableSetOf(), ::homeFolderKey)
+        val addedHomeFolders = placeImportedHomeFolders(
+            homeFolders.filterNot { homeFolderKey(it) in existingHomeFolderKeys },
+            occupied = currentState.homeShortcuts.map { it.col to it.row } +
+                currentState.homeFolders.map { it.col to it.row }
+        )
 
         val updatedDockPages = if (dockPackages.isNotEmpty()) {
             val unique = dockPackages.distinct().filter { installedPackages.isEmpty() || it in installedPackages }
@@ -231,15 +257,19 @@ object LauncherBackupManager {
             settings = settings,
             dockPages = updatedDockPages,
             homeShortcuts = currentState.homeShortcuts,
+            homeFolders = currentState.homeFolders + addedHomeFolders,
             drawerFolders = mergedFolders,
             customCategoryOrder = currentState.customCategoryOrder,
             categoryOverrides = categoryOverrides,
+            appLabelOverrides = currentState.appLabelOverrides,
+            appIconOverrides = currentState.appIconOverrides,
             hiddenPackages = currentState.hiddenPackages.toList()
         )
 
         val parts = buildList {
             if (importedCatCount > 0) add("$importedCatCount category assignments")
-            if (importedFolders.isNotEmpty()) add("${importedFolders.size} folders")
+            if (drawerFolders.isNotEmpty()) add("${drawerFolders.size} drawer folders")
+            if (homeFolders.isNotEmpty()) add("${homeFolders.size} home folders")
             if (dockPackages.isNotEmpty()) add("${dockPackages.distinct().size} dock apps")
             if (importedPrefsCount > 0) add("$importedPrefsCount settings")
         }
@@ -457,16 +487,12 @@ object LauncherBackupManager {
     private fun extractFromSqlite(
         context: Context,
         bytes: ByteArray,
-        installedPackages: Set<String>,
-        categoryOverrides: MutableMap<String, String>,
-        folders: MutableList<DrawerFolder>,
-        dockPackages: MutableList<String>
-    ): Int {
+        installedPackages: Set<String>
+    ): SqliteExtractResult {
         val tempFile = File.createTempFile("slbk_", ".db", context.cacheDir)
-        var count = 0
-        try {
+        return try {
             tempFile.writeBytes(bytes)
-            SQLiteDatabase.openDatabase(tempFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+            val tables = SQLiteDatabase.openDatabase(tempFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY).use { db ->
                 val tables = mutableListOf<String>()
                 db.rawQuery("SELECT name FROM sqlite_master WHERE type='table'", null).use { c ->
                     while (c.moveToNext()) {
@@ -475,43 +501,205 @@ object LauncherBackupManager {
                 }
                 CrashLogStore.log("Backup", "SQLite tables: ${tables.joinToString(", ")}")
 
-                for (table in tables) {
-                    if (table.startsWith("sqlite_") || table == "android_metadata") continue
-                    runCatching {
-                        db.rawQuery("SELECT * FROM \"$table\" LIMIT 1000", null).use { cursor ->
-                            val cols = cursor.columnNames.map { it.lowercase() }
-                            val pkgIdx = cols.indexOfFirst {
-                                it.contains("package") || it.contains("component") || it.contains("intent")
-                            }
-                            val catIdx = cols.indexOfFirst { it.contains("cat") }
-                            val isDockTable = table.lowercase().contains("dock") || table.lowercase().contains("home")
-
-                            while (cursor.moveToNext()) {
-                                if (pkgIdx >= 0) {
-                                    val rawPkg = runCatching { cursor.getString(pkgIdx) }.getOrNull()
-                                    val pkg = rawPkg?.let(::extractPackageName)
-                                    if (pkg != null && (installedPackages.isEmpty() || pkg in installedPackages)) {
-                                        if (catIdx >= 0) {
-                                            val rawCat = runCatching { cursor.getString(catIdx) }.getOrNull()
-                                            mapCategory(rawCat)?.let { mapped ->
-                                                categoryOverrides[pkg] = mapped.id
-                                                count++
+                buildMap {
+                    for (table in tables) {
+                        if (table.startsWith("sqlite_") || table == "android_metadata") continue
+                        val quotedTable = table.replace("\"", "\"\"")
+                        val rows = runCatching {
+                            db.rawQuery("SELECT * FROM \"$quotedTable\"", null).use { cursor ->
+                                val columns = cursor.columnNames
+                                buildList {
+                                    while (cursor.moveToNext()) {
+                                        add(columns.withIndex().associate { (index, name) ->
+                                            name to if (cursor.getType(index) == Cursor.FIELD_TYPE_BLOB) {
+                                                null
+                                            } else {
+                                                cursor.getString(index)
                                             }
-                                        }
-                                        if (isDockTable) {
-                                            dockPackages.add(pkg)
-                                        }
+                                        })
                                     }
                                 }
                             }
-                        }
+                        }.getOrNull() ?: continue
+                        put(table, rows)
                     }
                 }
             }
+            extractSmartLauncherSqliteData(tables, installedPackages)
         } finally {
             runCatching { tempFile.delete() }
         }
-        return count
+    }
+
+    internal fun extractSmartLauncherSqliteData(
+        tables: Map<String, List<Map<String, String?>>>,
+        installedPackages: Set<String>
+    ): SqliteExtractResult {
+        val rows = tables.flatMap { (table, rows) -> rows.map { SqliteRow(table.lowercase(), it) } }
+        val folders = rows.mapNotNull { row -> row.folder()?.let { row to it } }.toMap()
+        val foldersById = folders.entries.groupBy { (row, _) -> row.value("id", "_id") }
+        val appCategories = linkedMapOf<String, String>()
+        val dockPackages = linkedSetOf<String>()
+
+        for (row in rows) {
+            if (row in folders) continue
+            val pkg = row.packageName() ?: continue
+            if (installedPackages.isNotEmpty() && pkg !in installedPackages) continue
+            row.categoryId()?.let { appCategories[pkg] = it }
+
+            val parentId = row.value("folder_id", "folderid", "folder", "parent_id", "parentid", "container")
+            val candidates = parentId?.let { foldersById[it] }.orEmpty().distinctBy { it.key.table }
+            val parent = candidates.firstOrNull { it.key.table == row.table }
+                ?: candidates.singleOrNull()
+                ?: candidates.singleOrNull { it.key.isHome == row.isHome }
+            if (parent != null) {
+                parent.value.packages.add(pkg)
+            } else if (row.isHome) {
+                dockPackages.add(pkg)
+            }
+        }
+
+        val categoryOverrides = appCategories.toMutableMap()
+        val drawerFolders = mutableListOf<DrawerFolder>()
+        val homeFolders = mutableListOf<HomeFolderItem>()
+        for ((row, folder) in folders) {
+            val packages = folder.packages.filter { installedPackages.isEmpty() || it in installedPackages }
+            if (packages.isEmpty()) continue
+            val nameKey = folder.name.lowercase()
+            if (row.isHome) {
+                folder.categoryId?.let { category ->
+                    packages.forEach { categoryOverrides.putIfAbsent(it, category) }
+                }
+                val id = "smart-launcher:home:$nameKey:${packages.sorted().joinToString(",")}"
+                homeFolders.add(HomeFolderItem(stableFolderId(id), folder.name, packages, customColor = folder.color))
+            } else {
+                val category = folder.categoryId ?: packages.firstNotNullOfOrNull(appCategories::get)
+                    ?: AppCategory.UTILITIES.id
+                packages.forEach { categoryOverrides[it] = category }
+                val id = stableFolderId("smart-launcher:drawer:$category:$nameKey")
+                drawerFolders.add(DrawerFolder(id, folder.name, category, packages, folder.color))
+            }
+        }
+        return SqliteExtractResult(
+            categoryOverrides,
+            mergeImportedDrawerFolders(drawerFolders),
+            homeFolders.distinctBy(::homeFolderKey),
+            dockPackages.toList()
+        )
+    }
+
+    private data class SqliteFolder(
+        val name: String,
+        val categoryId: String?,
+        val color: Long?,
+        val packages: MutableSet<String>
+    )
+
+    private class SqliteRow(val table: String, values: Map<String, String?>) {
+        private val fields = values.mapKeys { (key, _) -> key.lowercase() }
+        val isHome: Boolean = listOf(table, value("container"), value("page")).any {
+            val location = it?.lowercase().orEmpty()
+            "home" in location || "dock" in location || location in homeContainers
+        }
+
+        fun value(vararg columns: String): String? =
+            columns.firstNotNullOfOrNull { fields[it]?.trim()?.takeIf(String::isNotEmpty) }
+
+        fun packageName(): String? =
+            fields.entries.firstNotNullOfOrNull { (column, value) ->
+                if (column !in inlinePackageColumns &&
+                    ("package" in column || "component" in column || "intent" in column)
+                ) extractPackageName(value) else null
+            }
+
+        fun categoryId(): String? = mapCategory(
+            value("category", "cat", "category_id", "categoryid")
+                ?: fields.entries.firstOrNull { "cat" in it.key }?.value
+        )?.id
+
+        fun folder(): SqliteFolder? {
+            val name = value("name", "title", "label") ?: return null
+            val inline = value("packages", "packagenames", "package_names", "apps", "items")
+            val type = value("type")?.lowercase().orEmpty()
+            val itemType = value("item_type", "itemtype")?.lowercase().orEmpty()
+            val isFolder = value("is_folder", "isfolder")?.lowercase()
+            val explicit = "folder" in type || "folder" in itemType || itemType == "2" ||
+                isFolder == "1" || isFolder == "true"
+            val dedicated = "folder" in table && (value("id", "_id") != null || inline != null) && packageName() == null
+            if (!explicit && !dedicated) return null
+            return SqliteFolder(
+                name, categoryId(), parseFolderColor(value("color")), parseInlinePackages(inline).toMutableSet()
+            )
+        }
+    }
+
+    private fun parseInlinePackages(raw: String?): List<String> {
+        if (raw == null) return emptyList()
+        if (!raw.startsWith("[")) {
+            return raw.split(',').mapNotNull { extractPackageName(it.trim().trim('"', '\'')) }
+        }
+        val items = runCatching { json.parseToJsonElement(raw) as? JsonArray }.getOrNull().orEmpty()
+        return items.mapNotNull { item ->
+            when (item) {
+                is JsonPrimitive -> extractPackageName(item.contentOrNull)
+                is JsonObject -> listOf("packageName", "package", "component", "intent").firstNotNullOfOrNull { key ->
+                    extractPackageName((item[key] as? JsonPrimitive)?.contentOrNull)
+                }
+                else -> null
+            }
+        }
+    }
+
+    private fun parseFolderColor(raw: String?): Long? {
+        if (raw == null) return null
+        val hex = when {
+            raw.startsWith('#') -> raw.drop(1)
+            raw.startsWith("0x", ignoreCase = true) -> raw.drop(2)
+            else -> return raw.toLongOrNull()?.and(0xFFFFFFFFL)
+        }
+        val color = hex.toLongOrNull(16) ?: return null
+        return when (hex.length) {
+            6 -> color or 0xFF000000L
+            8 -> color
+            else -> null
+        }
+    }
+
+    private fun stableFolderId(key: String): String = UUID.nameUUIDFromBytes(key.toByteArray()).toString()
+
+    private fun drawerFolderKey(folder: DrawerFolder) = folder.categoryId to folder.name.lowercase()
+
+    private fun homeFolderKey(folder: HomeFolderItem) = folder.name.lowercase() to folder.packageNames.toSet()
+
+    private fun mergeImportedDrawerFolders(folders: List<DrawerFolder>): List<DrawerFolder> =
+        folders.groupBy(::drawerFolderKey).values.map { duplicates ->
+            duplicates.first().copy(
+                packageNames = duplicates.flatMap { it.packageNames }.distinct(),
+                customColor = duplicates.firstNotNullOfOrNull { it.customColor }
+            )
+        }
+
+    private fun placeImportedHomeFolders(
+        folders: List<HomeFolderItem>,
+        occupied: List<Pair<Int, Int>>
+    ): List<HomeFolderItem> {
+        val colSpan = HomeShortcutItem.COL_SPAN
+        val rowSpan = HomeShortcutItem.ROW_SPAN
+        val positions = sequence {
+            for (row in HomeWidgetItem.GRID_ROWS - rowSpan downTo 0 step rowSpan) {
+                for (col in 0..HomeWidgetItem.GRID_COLUMNS - colSpan step colSpan) {
+                    if (occupied.none { (x, y) -> abs(x - col) < colSpan && abs(y - row) < rowSpan }) {
+                        yield(col to row)
+                    }
+                }
+            }
+        }.iterator()
+        return folders.map { folder ->
+            if (positions.hasNext()) {
+                val (col, row) = positions.next()
+                folder.copy(col = col, row = row)
+            } else folder
+        }
     }
 
     private fun extractPackageName(raw: String?): String? {
@@ -562,7 +750,7 @@ object LauncherBackupManager {
     }
 
     private fun buildSmartLauncherCategoriesJson(state: PersistedLauncherState): String {
-        val byCat = state.categoryOverrides.entries.groupBy({ it.value.id }, { it.key })
+        val byCat = state.categoryOverrides.entries.groupBy({ it.value }, { it.key })
         return json.encodeToString(byCat)
     }
 }

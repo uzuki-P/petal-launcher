@@ -10,10 +10,17 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import dev.uzukip.launcher.model.IconShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,16 +50,27 @@ fun AdaptiveAppIcon(
     highlightNew: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val customIcon = app.customIcon
     val rawPx = with(LocalDensity.current) { size.roundToPx() }
     val sizePx = if (rawPx <= 144) 128 else 192
-    val cached = AdaptiveIconRenderer.getCached(app.componentKey, appearance, sizePx)
+    val cached = remember(app.componentKey, appearance.cacheKey, sizePx, customIcon) {
+        if (customIcon != null) null
+        else AdaptiveIconRenderer.getCached(app.componentKey, appearance, sizePx)
+    }
     val bitmapState = produceState<ImageBitmap?>(
         initialValue = cached,
         key1 = app.componentKey,
         key2 = appearance.cacheKey,
-        key3 = sizePx
+        key3 = Pair(sizePx, customIcon?.cacheKey)
     ) {
-        if (value != null) return@produceState
+        if (customIcon != null) {
+            value = null
+            return@produceState
+        }
+        if (cached != null) {
+            value = cached
+            return@produceState
+        }
         value = withContext(Dispatchers.IO) {
             runCatching {
                 AdaptiveIconRenderer.getCached(app.componentKey, appearance, sizePx)
@@ -72,28 +90,67 @@ fun AdaptiveAppIcon(
         modifier = modifier.size(size),
         contentAlignment = Alignment.Center
     ) {
-        val bmp = bitmapState.value
-        if (bmp != null) {
-            Image(
-                bitmap = bmp,
-                contentDescription = app.label,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
+        if (customIcon != null) {
+            val bgColor = Color(customIcon.backgroundColor.toInt())
+            val fgColor = if (bgColor.luminance() > 0.55f) Color(0xFF121622) else Color.White
+            val iconShape = when (appearance.shape) {
+                IconShape.CIRCLE -> CircleShape
+                IconShape.ROUNDED_SQUARE -> RoundedCornerShape(size * 0.24f)
+                IconShape.SQUIRCLE -> RoundedCornerShape(size * 0.34f)
+                IconShape.TEARDROP -> RoundedCornerShape(
+                    topStart = size * 0.5f,
+                    topEnd = size * 0.5f,
+                    bottomStart = size * 0.5f,
+                    bottomEnd = size * 0.14f
+                )
+                IconShape.HEXAGON, IconShape.FLOWER -> RoundedCornerShape(size * 0.38f)
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(CircleShape)
-                    .background(Color(0x55222A40)),
+                    .clip(iconShape)
+                    .background(bgColor)
+                    .then(
+                        if (appearance.glassBorderEnabled) {
+                            Modifier.border(1.dp, Color.White.copy(alpha = 0.28f), iconShape)
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .semantics { contentDescription = app.label },
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = app.label.take(1).uppercase(),
-                    color = Color.White,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold
+                Icon(
+                    imageVector = LauncherIconGlyphs.resolve(customIcon.glyphKey),
+                    contentDescription = null,
+                    tint = fgColor,
+                    modifier = Modifier.size(size * 0.52f)
                 )
+            }
+        } else {
+            val bmp = bitmapState.value
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp,
+                    contentDescription = app.label,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .background(Color(0x55222A40)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = app.label.take(1).uppercase(),
+                        color = Color.White,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
 

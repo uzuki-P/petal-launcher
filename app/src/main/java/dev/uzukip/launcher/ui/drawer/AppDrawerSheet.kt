@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,6 +32,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -44,8 +48,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.OpenWith
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Shop
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Build
@@ -59,6 +67,8 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -66,6 +76,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -115,6 +126,9 @@ import dev.uzukip.launcher.data.AppRepository
 import dev.uzukip.launcher.data.AppShortcutItem
 import dev.uzukip.launcher.model.AppCategory
 import dev.uzukip.launcher.model.AppInfo
+import dev.uzukip.launcher.model.CategoryBarPosition
+import dev.uzukip.launcher.model.CustomIconOverride
+import dev.uzukip.launcher.model.DrawerCategory
 import dev.uzukip.launcher.model.DrawerFolder
 import dev.uzukip.launcher.model.DrawerGridEntry
 import dev.uzukip.launcher.model.FolderBackgroundMode
@@ -125,6 +139,7 @@ import dev.uzukip.launcher.platform.NotificationBadgeStore
 import dev.uzukip.launcher.ui.LauncherUiState
 import dev.uzukip.launcher.ui.components.AppActionDialog
 import dev.uzukip.launcher.ui.icons.AdaptiveAppIcon
+import dev.uzukip.launcher.ui.icons.LauncherIconGlyphs
 import dev.uzukip.launcher.ui.theme.GlassColors
 import dev.uzukip.launcher.ui.theme.launcherSurface
 import kotlin.math.roundToInt
@@ -136,6 +151,7 @@ fun AppDrawerSheet(
     appRepository: AppRepository,
     onClose: () -> Unit,
     onSelectCategory: (AppCategory) -> Unit,
+    onSelectCategoryId: (String) -> Unit = { id -> AppCategory.fromId(id)?.let(onSelectCategory) },
     onSearchQueryChange: (String) -> Unit,
     onClearSearchFocusRequest: () -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
@@ -143,35 +159,69 @@ fun AppDrawerSheet(
     onAddAppToHome: (AppInfo) -> Unit,
     onAddShortcutToHome: (AppShortcutItem) -> Unit,
     onMoveCategory: (packageName: String, category: AppCategory) -> Unit,
+    onMoveCategoryId: (packageName: String, categoryId: String) -> Unit = { pkg, id ->
+        AppCategory.fromId(id)?.let { onMoveCategory(pkg, it) }
+    },
+    onRenameApp: (packageName: String, newLabel: String?) -> Unit = { _, _ -> },
+    onEditAppIcon: (packageName: String, override: CustomIconOverride?) -> Unit = { _, _ -> },
     onPinToDock: (packageName: String, pageIndex: Int) -> Unit,
     onRequestHideApp: (AppInfo) -> Unit,
     onOpenAppInfo: (packageName: String) -> Unit,
     onRequestUninstall: (packageName: String) -> Unit,
     onCreateFolder: (name: String, category: AppCategory, initialPackages: List<String>) -> Unit,
+    onCreateFolderInCategory: (name: String, categoryId: String, initialPackages: List<String>) -> Unit = { name, id, pkgs ->
+        onCreateFolder(name, AppCategory.fromId(id) ?: AppCategory.UTILITIES, pkgs)
+    },
     onRenameFolder: (folderId: String, newName: String) -> Unit,
+    onSetFolderColor: (folderId: String, colorArgb: Long?) -> Unit = { _, _ -> },
     onDeleteFolder: (folderId: String) -> Unit,
     onAddAppToFolder: (folderId: String, packageName: String) -> Unit,
     onRemoveAppFromFolder: (folderId: String, packageName: String) -> Unit,
     onReorderFolderApp: (folderId: String, fromPackage: String, toPackage: String) -> Unit,
     onSortFolderApps: (folderId: String, descending: Boolean) -> Unit,
     onEnableCustomOrder: (AppCategory) -> Unit,
+    onEnableCustomOrderById: (String) -> Unit = { id -> AppCategory.fromId(id)?.let(onEnableCustomOrder) },
     onReorderCategoryEntry: (AppCategory, fromKey: String, toKey: String) -> Unit,
+    onReorderCategoryEntryById: (String, fromKey: String, toKey: String) -> Unit = { id, from, to ->
+        AppCategory.fromId(id)?.let { onReorderCategoryEntry(it, from, to) }
+    },
     onResetCategoryAutoSort: (AppCategory) -> Unit,
+    onResetCategoryAutoSortById: (String) -> Unit = { id -> AppCategory.fromId(id)?.let(onResetCategoryAutoSort) },
+    onAddCustomCategory: (label: String, iconKey: String) -> Unit = { _, _ -> },
+    onRenameCategory: (categoryId: String, newLabel: String) -> Unit = { _, _ -> },
+    onSetCategoryIcon: (categoryId: String, iconKey: String) -> Unit = { _, _ -> },
+    onHideCategory: (categoryId: String) -> Unit = {},
+    onRemoveCustomCategory: (categoryId: String) -> Unit = {},
     onOpenHiddenVault: () -> Unit,
     onOpenSettings: () -> Unit,
     onHapticFeedback: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val showCategoryBar = uiState.settings.showCategoryBar
-    val categories = uiState.settings.visibleCategories
-    val initialPage = categories.indexOf(uiState.selectedCategory).coerceAtLeast(0)
-    val pagerState = rememberPagerState(initialPage = initialPage) { categories.size }
+    val barPosition = uiState.settings.categoryBarPosition
+    val showCategoryLabels = uiState.settings.showCategoryLabels
+    val categories = uiState.settings.visibleDrawerCategories
+    val wrapSwipe = uiState.settings.wrapCategorySwipe && categories.size > 1
+    val initialCategoryIndex = categories.indexOfFirst { it.id == uiState.selectedCategoryId }.coerceAtLeast(0)
+    val pageCount = if (wrapSwipe) categories.size * 1000 else categories.size
+    val initialPage = if (wrapSwipe) {
+        val midBase = (pageCount / 2) - ((pageCount / 2) % categories.size)
+        midBase + initialCategoryIndex
+    } else {
+        initialCategoryIndex
+    }
+    val pagerState = rememberPagerState(initialPage = initialPage) { pageCount }
+    fun categoryIndexForPage(page: Int): Int {
+        if (categories.isEmpty()) return 0
+        val mod = page % categories.size
+        return if (mod < 0) mod + categories.size else mod
+    }
     val coroutineScope = rememberCoroutineScope()
     var searchExpanded by remember { mutableStateOf(uiState.focusSearchOnOpen || uiState.searchQuery.isNotBlank()) }
     val searching = searchExpanded || uiState.searchQuery.isNotBlank()
     val searchResults = if (uiState.searchQuery.isNotBlank()) uiState.searchResults else emptyList()
     val focusManager = LocalFocusManager.current
-    val selectCategory by rememberUpdatedState(onSelectCategory)
+    val selectCategoryId by rememberUpdatedState(onSelectCategoryId)
     val closeDrawer by rememberUpdatedState(onClose)
 
     // Dialog & reorder states
@@ -179,19 +229,26 @@ fun AppDrawerSheet(
     var openFolderId by remember { mutableStateOf<String?>(null) }
     var folderReorderPackage by remember { mutableStateOf<String?>(null) }
     var actionFolder by remember { mutableStateOf<DrawerFolder?>(null) }
-    var creatingFolderFor by remember { mutableStateOf<Pair<AppCategory, List<String>>?>(null) }
+    var creatingFolderFor by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
     var renamingFolder by remember { mutableStateOf<DrawerFolder?>(null) }
+    var coloringFolder by remember { mutableStateOf<DrawerFolder?>(null) }
     var addingAppsFolderId by remember { mutableStateOf<String?>(null) }
     var pickingFolderForApp by remember { mutableStateOf<AppInfo?>(null) }
 
-    // Smart Launcher-style custom reorder mode + sort-protection prompt
-    var reorderingCategory by remember { mutableStateOf<AppCategory?>(null) }
-    var selectedMoveKey by remember { mutableStateOf<String?>(null) }
-    var pendingSortProtection by remember { mutableStateOf<Pair<AppCategory, String?>?>(null) }
+    // Category management dialogs
+    var contextCategory by remember { mutableStateOf<DrawerCategory?>(null) }
+    var addingCustomCategory by remember { mutableStateOf(false) }
+    var renamingCategory by remember { mutableStateOf<DrawerCategory?>(null) }
+    var editingCategoryIcon by remember { mutableStateOf<DrawerCategory?>(null) }
 
-    fun requestReorder(category: AppCategory, preselectKey: String? = null) {
-        if (category in uiState.customOrderedCategories) {
-            reorderingCategory = category
+    // Smart Launcher-style custom reorder mode + sort-protection prompt
+    var reorderingCategoryId by remember { mutableStateOf<String?>(null) }
+    var selectedMoveKey by remember { mutableStateOf<String?>(null) }
+    var pendingSortProtection by remember { mutableStateOf<Pair<DrawerCategory, String?>?>(null) }
+
+    fun requestReorder(category: DrawerCategory, preselectKey: String? = null) {
+        if (category.id in uiState.customOrderedCategoryIds) {
+            reorderingCategoryId = category.id
             selectedMoveKey = preselectKey
         } else {
             pendingSortProtection = category to preselectKey
@@ -210,16 +267,16 @@ fun AppDrawerSheet(
         }
     }
 
-    // Sync settled page -> ViewModel without restarting on uiState.selectedCategory changes (zero swipe lag!)
-    LaunchedEffect(pagerState, categories, showCategoryBar) {
-        if (!showCategoryBar) return@LaunchedEffect
+    // Sync settled page -> ViewModel without restarting on uiState.selectedCategoryId changes (zero swipe lag!)
+    LaunchedEffect(pagerState, categories, showCategoryBar, wrapSwipe) {
+        if (!showCategoryBar || categories.isEmpty()) return@LaunchedEffect
         snapshotFlow { pagerState.settledPage }.collect { page ->
-            val cat = categories[page.coerceIn(0, categories.lastIndex)]
-            if (reorderingCategory != null && reorderingCategory != cat) {
-                reorderingCategory = null
+            val cat = categories[categoryIndexForPage(page)]
+            if (reorderingCategoryId != null && reorderingCategoryId != cat.id) {
+                reorderingCategoryId = null
                 selectedMoveKey = null
             }
-            selectCategory(cat)
+            selectCategoryId(cat.id)
         }
     }
 
@@ -322,36 +379,40 @@ fun AppDrawerSheet(
         GlassColors.TextSecondary
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .graphicsLayer { translationY = animatedPullOffset }
-            .background(drawerScrimColor)
-            .nestedScroll(pullToCloseConnection)
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    waitForUpOrCancellation()
-                    if (!closedByPull && pullDownPx >= closePullThresholdPx) {
-                        closedByPull = true
-                        pullDownPx = 0f
-                        closeDrawer()
-                    } else {
-                        pullDownPx = 0f
-                    }
-                }
-            }
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
-    ) {
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+    val onJumpToCategory: (DrawerCategory) -> Unit = { category ->
+        focusManager.clearFocus()
+        searchExpanded = false
+        if (uiState.searchQuery.isNotEmpty()) onSearchQueryChange("")
+        val targetCategoryIdx = categories.indexOfFirst { it.id == category.id }.coerceAtLeast(0)
+        val targetPage = if (wrapSwipe) {
+            val currentIdx = categoryIndexForPage(pagerState.currentPage)
+            val n = categories.size
+            var delta = targetCategoryIdx - currentIdx
+            if (delta > n / 2) delta -= n
+            if (delta < -n / 2) delta += n
+            (pagerState.currentPage + delta).coerceIn(0, pageCount - 1)
+        } else {
+            targetCategoryIdx
+        }
+        coroutineScope.launch {
+            pagerState.animateScrollToPage(
+                page = targetPage,
+                animationSpec = spring(
+                    stiffness = Spring.StiffnessMedium,
+                    dampingRatio = Spring.DampingRatioNoBouncy
+                )
+            )
+        }
+    }
+
+    val drawerContent: @Composable (Modifier) -> Unit = { contentModifier ->
+        Box(contentModifier) {
             if (searching) {
                 val resultsToShow = if (uiState.searchQuery.isNotBlank()) {
                     searchResults.map { DrawerGridEntry.AppEntry(it) }
                 } else if (showCategoryBar) {
-                    val activeCategory = categories[pagerState.currentPage.coerceIn(0, categories.lastIndex)]
-                    uiState.drawerEntriesByCategory[activeCategory].orEmpty()
+                    val activeCategory = categories[categoryIndexForPage(pagerState.currentPage)]
+                    uiState.drawerEntriesByCategoryId[activeCategory.id].orEmpty()
                 } else {
                     uiState.allDrawerEntries
                 }
@@ -436,10 +497,10 @@ fun AppDrawerSheet(
                     beyondViewportPageCount = 1,
                     modifier = Modifier.fillMaxSize()
                 ) { page ->
-                    val category = categories[page.coerceIn(0, categories.lastIndex)]
-                    val entries = uiState.drawerEntriesByCategory[category].orEmpty()
-                    val isReorderingThis = reorderingCategory == category
-                    val isCustomOrdered = category in uiState.customOrderedCategories
+                    val category = categories[categoryIndexForPage(page)]
+                    val entries = uiState.drawerEntriesByCategoryId[category.id].orEmpty()
+                    val isReorderingThis = reorderingCategoryId == category.id
+                    val isCustomOrdered = category.id in uiState.customOrderedCategoryIds
                     DrawerGrid(
                         entries = entries,
                         appRepository = appRepository,
@@ -456,12 +517,12 @@ fun AppDrawerSheet(
                                     primaryText = drawerPrimaryText,
                                     secondaryText = drawerSecondaryText,
                                     onAutoSort = {
-                                        reorderingCategory = null
+                                        reorderingCategoryId = null
                                         selectedMoveKey = null
-                                        onResetCategoryAutoSort(category)
+                                        onResetCategoryAutoSortById(category.id)
                                     },
                                     onDone = {
-                                        reorderingCategory = null
+                                        reorderingCategoryId = null
                                         selectedMoveKey = null
                                     }
                                 )
@@ -475,9 +536,9 @@ fun AppDrawerSheet(
                                     secondaryText = drawerSecondaryText,
                                     onStartSearch = { searchExpanded = true },
                                     onOpenPlayStore = { appRepository.openPlayStore() },
-                                    onCreateFolder = { creatingFolderFor = category to emptyList() },
+                                    onCreateFolder = { creatingFolderFor = category.id to emptyList() },
                                     onStartReorder = { requestReorder(category) },
-                                    onResetAutoSort = { onResetCategoryAutoSort(category) },
+                                    onResetAutoSort = { onResetCategoryAutoSortById(category.id) },
                                     onOpenHiddenVault = onOpenHiddenVault,
                                     onOpenSettings = onOpenSettings
                                 )
@@ -498,7 +559,7 @@ fun AppDrawerSheet(
                                 current == null -> selectedMoveKey = key
                                 current == key -> selectedMoveKey = null
                                 else -> {
-                                    onReorderCategoryEntry(category, current, key)
+                                    onReorderCategoryEntryById(category.id, current, key)
                                     selectedMoveKey = null
                                 }
                             }
@@ -507,32 +568,83 @@ fun AppDrawerSheet(
                 }
             }
         }
-        if (showCategoryBar) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 14.dp, end = 14.dp, bottom = 10.dp)
-            ) {
-                CategoryTabs(
-                    categories = categories,
-                    pagerState = pagerState,
-                    surfaceStyle = surfaceStyle,
-                    onSelectCategory = { category ->
-                        focusManager.clearFocus()
-                        searchExpanded = false
-                        if (uiState.searchQuery.isNotEmpty()) onSearchQueryChange("")
-                        val targetIndex = categories.indexOf(category).coerceAtLeast(0)
-                        coroutineScope.launch {
-                            pagerState.animateScrollToPage(
-                                page = targetIndex,
-                                animationSpec = spring(
-                                    stiffness = Spring.StiffnessMedium,
-                                    dampingRatio = Spring.DampingRatioNoBouncy
-                                )
-                            )
-                        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .graphicsLayer { translationY = animatedPullOffset }
+            .background(drawerScrimColor)
+            .nestedScroll(pullToCloseConnection)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    waitForUpOrCancellation()
+                    if (!closedByPull && pullDownPx >= closePullThresholdPx) {
+                        closedByPull = true
+                        pullDownPx = 0f
+                        closeDrawer()
+                    } else {
+                        pullDownPx = 0f
                     }
-                )
+                }
+            }
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+    ) {
+        if (showCategoryBar && (barPosition == CategoryBarPosition.LEFT || barPosition == CategoryBarPosition.RIGHT)) {
+            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                if (barPosition == CategoryBarPosition.LEFT) {
+                    CategorySideRail(
+                        categories = categories,
+                        pagerState = pagerState,
+                        surfaceStyle = surfaceStyle,
+                        showLabels = showCategoryLabels,
+                        onSelectCategory = onJumpToCategory,
+                        onLongPressCategory = { cat ->
+                            onHapticFeedback()
+                            contextCategory = cat
+                        },
+                        modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 8.dp)
+                    )
+                }
+                drawerContent(Modifier.weight(1f).fillMaxHeight())
+                if (barPosition == CategoryBarPosition.RIGHT) {
+                    CategorySideRail(
+                        categories = categories,
+                        pagerState = pagerState,
+                        surfaceStyle = surfaceStyle,
+                        showLabels = showCategoryLabels,
+                        onSelectCategory = onJumpToCategory,
+                        onLongPressCategory = { cat ->
+                            onHapticFeedback()
+                            contextCategory = cat
+                        },
+                        modifier = Modifier.padding(end = 8.dp, top = 8.dp, bottom = 8.dp)
+                    )
+                }
+            }
+        } else {
+            drawerContent(Modifier.weight(1f).fillMaxWidth())
+            if (showCategoryBar) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 10.dp)
+                ) {
+                    CategoryTabs(
+                        categories = categories,
+                        pagerState = pagerState,
+                        surfaceStyle = surfaceStyle,
+                        showLabels = showCategoryLabels,
+                        onSelectCategory = onJumpToCategory,
+                        onLongPressCategory = { cat ->
+                            onHapticFeedback()
+                            contextCategory = cat
+                        }
+                    )
+                }
             }
         }
     }
@@ -549,6 +661,9 @@ fun AppDrawerSheet(
             onAddShortcutToHome = onAddShortcutToHome,
             onAddAppToHome = { onAddAppToHome(app) },
             onMoveCategory = { category -> onMoveCategory(packageName, category) },
+            onMoveCategoryId = { catId -> onMoveCategoryId(packageName, catId) },
+            onRenameApp = { newLabel -> onRenameApp(packageName, newLabel) },
+            onEditAppIcon = { override -> onEditAppIcon(packageName, override) },
             onAddToFolder = if (folderId == null) {
                 { pickingFolderForApp = app }
             } else {
@@ -564,7 +679,11 @@ fun AppDrawerSheet(
                     { folderReorderPackage = packageName }
                 }
                 !searching && showCategoryBar -> {
-                    { requestReorder(app.category, app.packageName) }
+                    {
+                        val cat = categories.firstOrNull { it.id == app.categoryId }
+                            ?: categories[categoryIndexForPage(pagerState.currentPage)]
+                        requestReorder(cat, app.componentKey)
+                    }
                 }
                 else -> null
             },
@@ -607,27 +726,38 @@ fun AppDrawerSheet(
                     folderReorderPackage = null
                     openFolderId = null
                     onDeleteFolder(folder.id)
-                }
+                },
+                onPickColor = { coloringFolder = folder }
             )
         }
     }
 
     // Long-press Folder Actions Dialog
     actionFolder?.let { folder ->
-        val folderCategory = AppCategory.fromId(folder.categoryId)
-            ?: categories[pagerState.currentPage.coerceIn(0, categories.lastIndex)]
+        val folderCategory = categories.firstOrNull { it.id == folder.categoryId }
+            ?: categories[categoryIndexForPage(pagerState.currentPage)]
         FolderActionsDialog(
             folder = folder,
             onDismiss = { actionFolder = null },
             onRename = { renamingFolder = folder },
             onAddApps = { addingAppsFolderId = folder.id },
             onMoveIcon = { requestReorder(folderCategory, folder.orderKey) },
-            onDelete = { onDeleteFolder(folder.id) }
+            onDelete = { onDeleteFolder(folder.id) },
+            onPickColor = { coloringFolder = folder }
+        )
+    }
+
+    coloringFolder?.let { folder ->
+        FolderColorPickerDialog(
+            folderName = folder.name,
+            currentColor = folder.customColor,
+            onDismiss = { coloringFolder = null },
+            onSelectColor = { argb -> onSetFolderColor(folder.id, argb) }
         )
     }
 
     // Create Folder Dialog
-    creatingFolderFor?.let { (category, initialPackages) ->
+    creatingFolderFor?.let { (categoryId, initialPackages) ->
         FolderNameDialog(
             title = "Create folder",
             initialName = "",
@@ -635,7 +765,7 @@ fun AppDrawerSheet(
             onDismiss = { creatingFolderFor = null },
             onConfirm = { name ->
                 creatingFolderFor = null
-                onCreateFolder(name, category, initialPackages)
+                onCreateFolderInCategory(name, categoryId, initialPackages)
             }
         )
     }
@@ -656,15 +786,15 @@ fun AppDrawerSheet(
 
     // Pick Folder for App Dialog
     pickingFolderForApp?.let { app ->
-        val categoryFolders = remember(uiState.drawerFolders, app.category) {
-            uiState.drawerFolders.filter { it.categoryId == app.category.id }
+        val categoryFolders = remember(uiState.drawerFolders, app.categoryId) {
+            uiState.drawerFolders.filter { it.categoryId == app.categoryId }
         }
         PickFolderForAppDialog(
             app = app,
             folders = categoryFolders,
             onDismiss = { pickingFolderForApp = null },
             onPickFolder = { folder -> onAddAppToFolder(folder.id, app.packageName) },
-            onCreateNewFolder = { creatingFolderFor = app.category to listOf(app.packageName) }
+            onCreateNewFolder = { creatingFolderFor = app.categoryId to listOf(app.packageName) }
         )
     }
 
@@ -674,10 +804,11 @@ fun AppDrawerSheet(
         if (folder == null) {
             addingAppsFolderId = null
         } else {
-            val category = AppCategory.fromId(folder.categoryId)
-                ?: categories[pagerState.currentPage.coerceIn(0, categories.lastIndex)]
-            val candidateApps = remember(uiState.visibleAppsByCategory, category) {
-                uiState.visibleAppsByCategory[category].orEmpty()
+            val hiddenSet = remember(uiState.hiddenApps) { uiState.hiddenApps.map { it.packageName }.toSet() }
+            val candidateApps = remember(uiState.allApps, hiddenSet, folder.categoryId) {
+                uiState.allApps
+                    .filter { it.packageName !in hiddenSet && it.categoryId == folder.categoryId }
+                    .sortedBy { it.label.lowercase() }
             }
             AddAppsToFolderDialog(
                 folder = folder,
@@ -696,13 +827,81 @@ fun AppDrawerSheet(
     // Smart Launcher-style Custom Sort Protection Dialog
     pendingSortProtection?.let { (category, preselectKey) ->
         CustomSortProtectionDialog(
-            category = category,
+            categoryLabel = category.label,
             onDismiss = { pendingSortProtection = null },
             onConfirmCustomOrder = {
                 pendingSortProtection = null
-                onEnableCustomOrder(category)
-                reorderingCategory = category
+                onEnableCustomOrderById(category.id)
+                reorderingCategoryId = category.id
                 selectedMoveKey = preselectKey
+            }
+        )
+    }
+
+    // Category context menu (long-press any category tab)
+    contextCategory?.let { cat ->
+        CategoryContextSheet(
+            category = cat,
+            canHide = categories.size > 1,
+            onDismiss = { contextCategory = null },
+            onAddCategory = {
+                contextCategory = null
+                addingCustomCategory = true
+            },
+            onRename = {
+                contextCategory = null
+                renamingCategory = cat
+            },
+            onEditIcon = {
+                contextCategory = null
+                editingCategoryIcon = cat
+            },
+            onHide = {
+                contextCategory = null
+                onHideCategory(cat.id)
+            },
+            onDelete = if (cat.isCustom) {
+                {
+                    contextCategory = null
+                    onRemoveCustomCategory(cat.id)
+                }
+            } else {
+                null
+            }
+        )
+    }
+
+    if (addingCustomCategory) {
+        AddCategoryDialog(
+            onDismiss = { addingCustomCategory = false },
+            onConfirm = { label, iconKey ->
+                addingCustomCategory = false
+                onAddCustomCategory(label, iconKey)
+            }
+        )
+    }
+
+    renamingCategory?.let { cat ->
+        FolderNameDialog(
+            title = "Rename category",
+            initialName = cat.label,
+            confirmLabel = "Save",
+            onDismiss = { renamingCategory = null },
+            onConfirm = { newLabel ->
+                renamingCategory = null
+                onRenameCategory(cat.id, newLabel)
+            }
+        )
+    }
+
+    editingCategoryIcon?.let { cat ->
+        CategoryIconPickerDialog(
+            categoryLabel = cat.label,
+            currentIconKey = cat.iconKey,
+            onDismiss = { editingCategoryIcon = null },
+            onSelectIcon = { iconKey ->
+                editingCategoryIcon = null
+                onSetCategoryIcon(cat.id, iconKey)
             }
         )
     }
@@ -1172,10 +1371,11 @@ private fun FolderTile(
     val iconSize = settings.drawerIconSizeDp.coerceIn(40, 64).dp
     val labelFontSize = settings.drawerLabelSizeSp.coerceIn(10, 16).sp
     val labelLines = if (settings.drawerTwoLineLabels) 2 else 1
-    val folderBg = when (settings.folderBackgroundMode) {
-        FolderBackgroundMode.LIGHT -> Color.White.copy(alpha = 0.80f)
-        FolderBackgroundMode.DARK -> Color(0xFF141824).copy(alpha = 0.88f)
-        FolderBackgroundMode.AUTO -> when (settings.surfaceStyle) {
+    val folderBg = when {
+        folder.customColor != null -> Color(folder.customColor.toInt()).copy(alpha = 0.88f)
+        settings.folderBackgroundMode == FolderBackgroundMode.LIGHT -> Color.White.copy(alpha = 0.80f)
+        settings.folderBackgroundMode == FolderBackgroundMode.DARK -> Color(0xFF141824).copy(alpha = 0.88f)
+        else -> when (settings.surfaceStyle) {
             SurfaceStyle.MATERIAL_EXPRESSIVE -> scheme.surfaceContainerHighest
             SurfaceStyle.FLAT -> Color(0xFF232836)
             SurfaceStyle.GLASS -> Color(0x66222A3E)
@@ -1291,16 +1491,20 @@ private fun FolderTile(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CategoryTabs(
-    categories: List<AppCategory>,
+    categories: List<DrawerCategory>,
     pagerState: PagerState,
     surfaceStyle: SurfaceStyle,
-    onSelectCategory: (AppCategory) -> Unit
+    showLabels: Boolean,
+    onSelectCategory: (DrawerCategory) -> Unit,
+    onLongPressCategory: (DrawerCategory) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     val pillShape = RoundedCornerShape(20.dp)
     val density = LocalDensity.current
+    val tabHeight = if (showLabels) 48.dp else 40.dp
 
     val indicatorModifier = when (surfaceStyle) {
         SurfaceStyle.MATERIAL_EXPRESSIVE ->
@@ -1323,18 +1527,19 @@ private fun CategoryTabs(
             )
             .padding(4.dp)
     ) {
-        val tabCount = categories.size
+        val tabCount = categories.size.coerceAtLeast(1)
         val tabWidth = maxWidth / tabCount
         val tabWidthPx = with(density) { tabWidth.toPx() }
-        val activePage = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-            .coerceIn(0f, (tabCount - 1).toFloat())
-        val visualSelectedIndex = activePage.roundToInt().coerceIn(0, tabCount - 1)
+        val modCurrent = ((pagerState.currentPage % tabCount) + tabCount) % tabCount
+        val rawActive = modCurrent + pagerState.currentPageOffsetFraction
+        val activePage = rawActive.coerceIn(0f, (tabCount - 1).toFloat())
+        val visualSelectedIndex = (((pagerState.currentPage + pagerState.currentPageOffsetFraction.roundToInt()) % tabCount) + tabCount) % tabCount
 
         // Single live-tracked sliding pill indicator (zero lag during swipes)
         Box(
             modifier = Modifier
                 .width(tabWidth)
-                .height(48.dp)
+                .height(tabHeight)
                 .graphicsLayer { translationX = activePage * tabWidthPx }
                 .then(indicatorModifier)
         )
@@ -1355,22 +1560,116 @@ private fun CategoryTabs(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = tabHeight)
                         .clip(pillShape)
-                        .selectable(
-                            selected = selected,
+                        .combinedClickable(
                             role = Role.Tab,
-                            onClick = { onSelectCategory(category) }
+                            onClick = { onSelectCategory(category) },
+                            onLongClick = { onLongPressCategory(category) },
+                            onLongClickLabel = "Manage category"
                         )
                         .semantics { contentDescription = category.label },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    Icon(category.icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = color)
+                    Icon(
+                        imageVector = LauncherIconGlyphs.resolve(category.iconKey),
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = color
+                    )
+                    if (showLabels) {
+                        Text(
+                            text = category.shortLabel,
+                            color = color,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clearAndSetSemantics {}
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun CategorySideRail(
+    categories: List<DrawerCategory>,
+    pagerState: PagerState,
+    surfaceStyle: SurfaceStyle,
+    showLabels: Boolean,
+    onSelectCategory: (DrawerCategory) -> Unit,
+    onLongPressCategory: (DrawerCategory) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val pillShape = RoundedCornerShape(18.dp)
+    val tabCount = categories.size.coerceAtLeast(1)
+    val visualSelectedIndex = (((pagerState.currentPage + pagerState.currentPageOffsetFraction.roundToInt()) % tabCount) + tabCount) % tabCount
+    val railWidth = if (showLabels) 62.dp else 48.dp
+
+    Column(
+        modifier = modifier
+            .width(railWidth)
+            .launcherSurface(
+                style = surfaceStyle,
+                shape = RoundedCornerShape(22.dp),
+                glassAlpha = 0.78f,
+                tint = GlassColors.SurfaceElevated
+            )
+            .verticalScroll(rememberScrollState())
+            .padding(4.dp)
+            .selectableGroup(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        categories.forEachIndexed { index, category ->
+            val selected = visualSelectedIndex == index
+            val color = when {
+                surfaceStyle == SurfaceStyle.MATERIAL_EXPRESSIVE && selected -> scheme.onPrimaryContainer
+                surfaceStyle == SurfaceStyle.MATERIAL_EXPRESSIVE -> scheme.onSurfaceVariant
+                selected -> GlassColors.AccentSoft
+                else -> GlassColors.TextSecondary
+            }
+            val selectedBg = when {
+                !selected -> Modifier
+                surfaceStyle == SurfaceStyle.MATERIAL_EXPRESSIVE -> Modifier.background(scheme.primaryContainer, pillShape)
+                surfaceStyle == SurfaceStyle.FLAT -> Modifier.background(Color.White.copy(alpha = 0.14f), pillShape)
+                else -> Modifier
+                    .background(GlassColors.AccentBlue.copy(alpha = 0.22f), pillShape)
+                    .border(1.dp, GlassColors.AccentBlue.copy(alpha = 0.45f), pillShape)
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = if (showLabels) 48.dp else 40.dp)
+                    .clip(pillShape)
+                    .then(selectedBg)
+                    .combinedClickable(
+                        role = Role.Tab,
+                        onClick = { onSelectCategory(category) },
+                        onLongClick = { onLongPressCategory(category) },
+                        onLongClickLabel = "Manage category"
+                    )
+                    .padding(horizontal = 2.dp, vertical = 4.dp)
+                    .semantics { contentDescription = category.label },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = LauncherIconGlyphs.resolve(category.iconKey),
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = color
+                )
+                if (showLabels) {
                     Text(
                         text = category.shortLabel,
                         color = color,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.clearAndSetSemantics {}
@@ -1381,12 +1680,181 @@ private fun CategoryTabs(
     }
 }
 
-private val AppCategory.icon: ImageVector
-    get() = when (this) {
-        AppCategory.COMMUNICATION -> Icons.Rounded.Call
-        AppCategory.INTERNET -> Icons.Rounded.Public
-        AppCategory.GAMES -> Icons.Rounded.SportsEsports
-        AppCategory.MEDIA -> Icons.Rounded.PlayCircle
-        AppCategory.UTILITIES -> Icons.Rounded.Build
-        AppCategory.SETTINGS -> Icons.Rounded.Settings
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CategoryContextSheet(
+    category: DrawerCategory,
+    canHide: Boolean,
+    onDismiss: () -> Unit,
+    onAddCategory: () -> Unit,
+    onRename: () -> Unit,
+    onEditIcon: () -> Unit,
+    onHide: () -> Unit,
+    onDelete: (() -> Unit)?
+) {
+    val scheme = MaterialTheme.colorScheme
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = scheme.surfaceContainerLow,
+        contentColor = scheme.onSurface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 16.dp)
+        ) {
+            Text(
+                text = category.label,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+            )
+            ListItem(
+                headlineContent = { Text("Add category") },
+                leadingContent = { Icon(Icons.Outlined.Add, contentDescription = null) },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier.clickable(role = Role.Button, onClick = onAddCategory)
+            )
+            ListItem(
+                headlineContent = { Text("Rename category") },
+                leadingContent = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier.clickable(role = Role.Button, onClick = onRename)
+            )
+            ListItem(
+                headlineContent = { Text("Edit icon") },
+                leadingContent = { Icon(Icons.Outlined.Palette, contentDescription = null) },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier.clickable(role = Role.Button, onClick = onEditIcon)
+            )
+            if (canHide) {
+                ListItem(
+                    headlineContent = { Text("Hide category") },
+                    leadingContent = { Icon(Icons.Outlined.VisibilityOff, contentDescription = null) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier.clickable(role = Role.Button, onClick = onHide)
+                )
+            }
+            if (onDelete != null) {
+                ListItem(
+                    headlineContent = { Text("Remove category", color = scheme.error) },
+                    leadingContent = { Icon(Icons.Outlined.Delete, contentDescription = null, tint = scheme.error) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier.clickable(role = Role.Button, onClick = onDelete)
+                )
+            }
+        }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AddCategoryDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (label: String, iconKey: String) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    var name by remember { mutableStateOf("") }
+    var selectedIconKey by remember { mutableStateOf("star") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add category") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Category name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("Icon", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    LauncherIconGlyphs.all.forEach { glyph ->
+                        val selected = selectedIconKey == glyph.key
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) scheme.primaryContainer else scheme.surfaceContainerHighest)
+                                .clickable(role = Role.Button) { selectedIconKey = glyph.key },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = glyph.icon,
+                                contentDescription = glyph.label,
+                                tint = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(name.trim(), selectedIconKey) },
+                enabled = name.trim().isNotEmpty()
+            ) { Text("Add") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CategoryIconPickerDialog(
+    categoryLabel: String,
+    currentIconKey: String,
+    onDismiss: () -> Unit,
+    onSelectIcon: (String) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Icon for $categoryLabel") },
+        text = {
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                LauncherIconGlyphs.all.forEach { glyph ->
+                    val selected = currentIconKey == glyph.key
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) scheme.primaryContainer else scheme.surfaceContainerHighest)
+                            .clickable(role = Role.Button) { onSelectIcon(glyph.key) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = glyph.icon,
+                            contentDescription = glyph.label,
+                            tint = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    )
+}

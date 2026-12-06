@@ -6,18 +6,37 @@ import kotlinx.serialization.Serializable
 enum class AppCategory(
     val id: String,
     val label: String,
-    val shortLabel: String
+    val shortLabel: String,
+    val defaultIconKey: String
 ) {
-    COMMUNICATION("phone", "Communication", "Comms"),
-    INTERNET("internet", "Internet", "Web"),
-    GAMES("games", "Games", "Games"),
-    MEDIA("media", "Media", "Media"),
-    UTILITIES("utility", "Utilities", "Tools"),
-    SETTINGS("settings", "Settings", "System");
+    COMMUNICATION("phone", "Communication", "Comms", "call"),
+    INTERNET("internet", "Internet", "Web", "public"),
+    GAMES("games", "Games", "Games", "games"),
+    MEDIA("media", "Media", "Media", "media"),
+    UTILITIES("utility", "Utilities", "Tools", "build"),
+    SETTINGS("settings", "Settings", "System", "settings");
 
     companion object {
         fun fromId(id: String?): AppCategory? = entries.firstOrNull { it.id == id }
     }
+}
+
+@Serializable
+data class DrawerCategory(
+    val id: String,
+    val label: String,
+    val shortLabel: String = label.take(8),
+    val iconKey: String = "apps",
+    val isCustom: Boolean = false
+)
+
+@Serializable
+data class CustomIconOverride(
+    val glyphKey: String,
+    val backgroundColor: Long = 0xFF3B82F6L
+) {
+    val cacheKey: String
+        get() = "${glyphKey}_$backgroundColor"
 }
 
 data class AppInfo(
@@ -26,7 +45,10 @@ data class AppInfo(
     val label: String,
     val category: AppCategory,
     val isSystemApp: Boolean = false,
-    val firstInstallTimeMs: Long = 0L
+    val firstInstallTimeMs: Long = 0L,
+    val defaultLabel: String = label,
+    val categoryId: String = category.id,
+    val customIcon: CustomIconOverride? = null
 ) {
     val componentKey: String
         get() = "$packageName/$activityName"
@@ -94,7 +116,8 @@ data class DrawerFolder(
     val id: String,
     val name: String,
     val categoryId: String,
-    val packageNames: List<String> = emptyList()
+    val packageNames: List<String> = emptyList(),
+    val customColor: Long? = null
 ) {
     val orderKey: String
         get() = "$FOLDER_KEY_PREFIX$id"
@@ -168,6 +191,50 @@ data class HomeShortcutItem(
 }
 
 @Serializable
+data class HomeFolderItem(
+    val id: String,
+    val name: String,
+    val packageNames: List<String> = emptyList(),
+    val col: Int = 2,
+    val row: Int = 20,
+    val customColor: Long? = null
+) {
+    fun clamped(): HomeFolderItem = copy(
+        col = col.coerceIn(0, HomeWidgetItem.GRID_COLUMNS - HomeShortcutItem.COL_SPAN),
+        row = row.coerceIn(0, HomeWidgetItem.GRID_ROWS - HomeShortcutItem.ROW_SPAN)
+    )
+
+    fun withMovedPackage(fromPackage: String, toPackage: String): HomeFolderItem {
+        if (fromPackage == toPackage) return this
+        val mutable = packageNames.toMutableList()
+        val fromIndex = mutable.indexOf(fromPackage)
+        val toIndex = mutable.indexOf(toPackage)
+        if (fromIndex < 0 || toIndex < 0) return this
+        val moved = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, moved)
+        return copy(packageNames = mutable)
+    }
+
+    fun withSortedPackages(
+        labelOf: (String) -> String?,
+        descending: Boolean = false
+    ): HomeFolderItem {
+        val sorted = if (descending) {
+            val resolved = packageNames.filter { labelOf(it) != null }
+                .sortedByDescending { (labelOf(it) ?: it).lowercase() }
+            val unresolved = packageNames.filter { labelOf(it) == null }
+            resolved + unresolved
+        } else {
+            packageNames.sortedWith(
+                compareBy<String> { labelOf(it) == null }
+                    .thenBy { pkg -> (labelOf(pkg) ?: pkg).lowercase() }
+            )
+        }
+        return copy(packageNames = sorted)
+    }
+}
+
+@Serializable
 data class HomeWidgetItem(
     val appWidgetId: Int,
     val providerPackage: String,
@@ -175,13 +242,20 @@ data class HomeWidgetItem(
     val col: Int = 2,
     val row: Int = 2,
     val colSpan: Int = 20,
-    val rowSpan: Int = 8
+    val rowSpan: Int = 8,
+    val zIndex: Int = 0,
+    val offsetXDp: Float = 0f,
+    val offsetYDp: Float = 0f,
+    val snapToGrid: Boolean = true
 ) {
     companion object {
         const val GRID_COLUMNS = 24
         const val GRID_ROWS = 36
         const val MIN_COL_SPAN = 4
         const val MIN_ROW_SPAN = 3
+        const val MAX_FINE_OFFSET_DP = 32f
+        const val MIN_Z_INDEX = -10
+        const val MAX_Z_INDEX = 20
     }
 
     fun clamped(): HomeWidgetItem {
@@ -193,7 +267,10 @@ data class HomeWidgetItem(
             col = safeCol,
             row = safeRow,
             colSpan = safeColSpan,
-            rowSpan = safeRowSpan
+            rowSpan = safeRowSpan,
+            zIndex = zIndex.coerceIn(MIN_Z_INDEX, MAX_Z_INDEX),
+            offsetXDp = offsetXDp.coerceIn(-MAX_FINE_OFFSET_DP, MAX_FINE_OFFSET_DP),
+            offsetYDp = offsetYDp.coerceIn(-MAX_FINE_OFFSET_DP, MAX_FINE_OFFSET_DP)
         )
     }
 }
@@ -271,12 +348,43 @@ enum class DrawerTransitionStyle(val label: String) {
 }
 
 @Serializable
+enum class CategoryBarPosition(val label: String) {
+    BOTTOM("Bottom"),
+    LEFT("Left"),
+    RIGHT("Right")
+}
+
+@Serializable
+data class CustomThemeColors(
+    val enabled: Boolean = false,
+    val accentArgb: Long? = null,
+    val panelArgb: Long? = null,
+    val strokeArgb: Long? = null,
+    val textArgb: Long? = null
+)
+
+@Serializable
+enum class SettingsRoute {
+    HOME,
+    APPEARANCE,
+    ICONS,
+    GESTURES,
+    BACKUP,
+    HOME_SCREEN,
+    DRAWER,
+    SECURITY,
+    TROUBLESHOOTING,
+    VERSION_INFO
+}
+
+@Serializable
 data class LauncherSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val amoledBlack: Boolean = false,
     val colorSource: ColorSource = ColorSource.WALLPAPER,
     val surfaceStyle: SurfaceStyle = SurfaceStyle.GLASS,
     val seedArgb: Long = 0xFF5B6CE1L,
+    val customThemeColors: CustomThemeColors = CustomThemeColors(),
     val vibrationStrength: VibrationStrength = VibrationStrength.DEFAULT,
     val customVibrationMs: Int = 45,
     val customVibrationAmplitude: Int = 255,
@@ -310,7 +418,13 @@ data class LauncherSettings(
     val rememberLastCategory: Boolean = true,
     val lastCategoryId: String = AppCategory.COMMUNICATION.id,
     val showCategoryBar: Boolean = true,
+    val categoryBarPosition: CategoryBarPosition = CategoryBarPosition.BOTTOM,
+    val showCategoryLabels: Boolean = true,
+    val wrapCategorySwipe: Boolean = false,
     val hiddenCategoryIds: Set<String> = emptySet(),
+    val customCategories: List<DrawerCategory> = emptyList(),
+    val categoryRenames: Map<String, String> = emptyMap(),
+    val categoryIconOverrides: Map<String, String> = emptyMap(),
     val dockGlassOpacity: Float = 0.68f,
     val swipeUpAction: GestureAction = GestureAction.OPEN_DRAWER,
     val swipeUpAppPackage: String? = null,
@@ -354,6 +468,35 @@ data class LauncherSettings(
         get() = AppCategory.entries
             .filterNot { it.id in hiddenCategoryIds }
             .ifEmpty { listOf(AppCategory.COMMUNICATION) }
+
+    val allDrawerCategories: List<DrawerCategory>
+        get() {
+            val builtIn = AppCategory.entries.map { cat ->
+                val renamed = categoryRenames[cat.id]?.trim()?.takeIf { it.isNotEmpty() }
+                DrawerCategory(
+                    id = cat.id,
+                    label = renamed ?: cat.label,
+                    shortLabel = (renamed ?: cat.shortLabel).take(8),
+                    iconKey = categoryIconOverrides[cat.id] ?: cat.defaultIconKey,
+                    isCustom = false
+                )
+            }
+            val custom = customCategories.map { cat ->
+                val renamed = categoryRenames[cat.id]?.trim()?.takeIf { it.isNotEmpty() }
+                cat.copy(
+                    label = renamed ?: cat.label,
+                    shortLabel = (renamed ?: cat.shortLabel).take(8),
+                    iconKey = categoryIconOverrides[cat.id] ?: cat.iconKey,
+                    isCustom = true
+                )
+            }
+            return builtIn + custom
+        }
+
+    val visibleDrawerCategories: List<DrawerCategory>
+        get() = allDrawerCategories
+            .filterNot { it.id in hiddenCategoryIds }
+            .ifEmpty { listOf(allDrawerCategories.first()) }
 }
 
 enum class LauncherOverlay {

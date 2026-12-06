@@ -51,11 +51,17 @@ import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AutoAwesomeMosaic
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.AlertDialog
@@ -103,6 +109,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -120,7 +127,9 @@ import dev.uzukip.launcher.data.SecurityHelper
 import dev.uzukip.launcher.diagnostics.CrashLogStore
 import dev.uzukip.launcher.diagnostics.CrashReport
 import dev.uzukip.launcher.model.AppInfo
+import dev.uzukip.launcher.model.CategoryBarPosition
 import dev.uzukip.launcher.model.ColorSource
+import dev.uzukip.launcher.model.CustomThemeColors
 import dev.uzukip.launcher.model.DrawerTransitionStyle
 import dev.uzukip.launcher.model.FolderBackgroundMode
 import dev.uzukip.launcher.model.FolderDialogStyle
@@ -131,6 +140,7 @@ import dev.uzukip.launcher.model.IconBackgroundMode
 import dev.uzukip.launcher.model.IconShape
 import dev.uzukip.launcher.model.LauncherOverlay
 import dev.uzukip.launcher.model.LauncherSettings
+import dev.uzukip.launcher.model.SettingsRoute
 import dev.uzukip.launcher.model.StatusBarIconStyle
 import dev.uzukip.launcher.model.StatusBarVisibility
 import dev.uzukip.launcher.model.SurfaceStyle
@@ -141,6 +151,7 @@ import dev.uzukip.launcher.ui.LauncherUiState
 import dev.uzukip.launcher.ui.hidden.VaultKeyField
 import dev.uzukip.launcher.ui.hidden.vaultKeyValidation
 import dev.uzukip.launcher.ui.icons.AdaptiveAppIcon
+import dev.uzukip.launcher.ui.icons.LauncherIconGlyphs
 import dev.uzukip.launcher.ui.theme.GlassColors
 import dev.uzukip.launcher.ui.theme.launcherSurface
 import java.text.SimpleDateFormat
@@ -187,7 +198,26 @@ fun SettingsOverlay(
 ) {
     val settings = uiState.settings
     val isActive = uiState.activeOverlay == LauncherOverlay.SETTINGS
-    var currentSection by rememberSaveable { mutableStateOf(SettingsSection.HOME) }
+    val initialSection = remember(uiState.initialSettingsRoute) {
+        when (uiState.initialSettingsRoute) {
+            SettingsRoute.HOME -> SettingsSection.HOME
+            SettingsRoute.APPEARANCE -> SettingsSection.GLOBAL_APPEARANCE
+            SettingsRoute.ICONS -> SettingsSection.ICONS
+            SettingsRoute.GESTURES -> SettingsSection.GESTURES
+            SettingsRoute.BACKUP -> SettingsSection.BACKUP
+            SettingsRoute.HOME_SCREEN -> SettingsSection.HOME_SCREEN
+            SettingsRoute.DRAWER -> SettingsSection.APP_PAGE
+            SettingsRoute.SECURITY -> SettingsSection.SECURITY
+            SettingsRoute.TROUBLESHOOTING -> SettingsSection.TROUBLESHOOTING
+            SettingsRoute.VERSION_INFO -> SettingsSection.HOME
+        }
+    }
+    var currentSection by rememberSaveable { mutableStateOf(initialSection) }
+    androidx.compose.runtime.LaunchedEffect(isActive, initialSection) {
+        if (isActive) {
+            currentSection = initialSection
+        }
+    }
     var iconReturnSection by rememberSaveable { mutableStateOf(SettingsSection.GLOBAL_APPEARANCE) }
     var showChangeKey by remember { mutableStateOf(false) }
     val homeScrollState = rememberScrollState()
@@ -588,6 +618,55 @@ private fun GlobalAppearanceSettings(
             onUpdateSettings { it.copy(drawerTransitionStyle = style) }
         }
     }
+    SettingsCard("Custom Theme Color Editor") {
+        val custom = settings.customThemeColors
+        SettingsToggle(
+            label = "Enable custom color overrides",
+            checked = custom.enabled,
+            subtitle = "Override accent, panel surface, border stroke, and text colors"
+        ) { enabled ->
+            onUpdateSettings { it.copy(customThemeColors = it.customThemeColors.copy(enabled = enabled)) }
+        }
+        if (custom.enabled) {
+            val accentSwatches = remember {
+                listOf(0xFF5B6CE1L, 0xFF3B82F6L, 0xFF8B5CF6L, 0xFF2E7D6FL, 0xFFD96B43L, 0xFFB4536CL)
+            }
+            val panelSwatches = remember {
+                listOf(0xFF121622L, 0xFF1A2033L, 0xFF181426L, 0xFF122320L, 0xFF000000L, 0xFFF3F5FAL)
+            }
+            val strokeSwatches = remember {
+                listOf(0xFF8AB4F8L, 0xFF6366F1L, 0xFF34D399L, 0xFFF59E0BL, 0xFFFFFFFFL, 0xFF475569L)
+            }
+            val textSwatches = remember {
+                listOf(0xFFF5F7FCL, 0xFFE2E8F0L, 0xFFFEF3C7L, 0xFFD1FAE5L, 0xFF111827L)
+            }
+            Text("Accent color", style = MaterialTheme.typography.bodyMedium)
+            ColorSwatches(accentSwatches, custom.accentArgb ?: 0L) { argb ->
+                onUpdateSettings { it.copy(customThemeColors = it.customThemeColors.copy(accentArgb = argb)) }
+            }
+            Text("Panel surface color", style = MaterialTheme.typography.bodyMedium)
+            ColorSwatches(panelSwatches, custom.panelArgb ?: 0L) { argb ->
+                onUpdateSettings { it.copy(customThemeColors = it.customThemeColors.copy(panelArgb = argb)) }
+            }
+            Text("Stroke / border color", style = MaterialTheme.typography.bodyMedium)
+            ColorSwatches(strokeSwatches, custom.strokeArgb ?: 0L) { argb ->
+                onUpdateSettings { it.copy(customThemeColors = it.customThemeColors.copy(strokeArgb = argb)) }
+            }
+            Text("Text color", style = MaterialTheme.typography.bodyMedium)
+            ColorSwatches(textSwatches, custom.textArgb ?: 0L) { argb ->
+                onUpdateSettings { it.copy(customThemeColors = it.customThemeColors.copy(textArgb = argb)) }
+            }
+            OutlinedButton(
+                onClick = {
+                    onUpdateSettings { it.copy(customThemeColors = CustomThemeColors(enabled = false)) }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Reset custom theme colors")
+            }
+        }
+    }
+
     SettingsCard("Color Source") {
         val sources = ColorSource.entries.filter { supportsWallpaperColors || it != ColorSource.WALLPAPER }
         SettingsSegments(sources, source, ColorSource::label) { next ->
@@ -777,7 +856,7 @@ private fun IconAppearanceControls(
     if (previewApps.isNotEmpty()) {
         SettingsCard("Live Icon Preview", color = MaterialTheme.colorScheme.surfaceContainerHigh) {
             FlowRow(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().testTag("live-icon-preview"),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -1241,15 +1320,37 @@ private fun DrawerSettings(
             onUpdateSettings { it.copy(showCategoryBar = enabled) }
         }
         if (settings.showCategoryBar) {
+            Text("Category bar position", style = MaterialTheme.typography.bodyLarge)
+            SettingsSegments(
+                CategoryBarPosition.entries,
+                settings.categoryBarPosition,
+                CategoryBarPosition::label
+            ) { pos ->
+                onUpdateSettings { it.copy(categoryBarPosition = pos) }
+            }
+            SettingsToggle(
+                label = "Show category labels",
+                checked = settings.showCategoryLabels,
+                subtitle = "Turn off for a compact icon-only category bar"
+            ) { enabled ->
+                onUpdateSettings { it.copy(showCategoryLabels = enabled) }
+            }
+            SettingsToggle(
+                label = "Wrap around category swipe",
+                checked = settings.wrapCategorySwipe,
+                subtitle = "Loop seamlessly between the last and first category when swiping"
+            ) { enabled ->
+                onUpdateSettings { it.copy(wrapCategorySwipe = enabled) }
+            }
             Text(
-                text = "Visible categories (tap to hide or show)",
+                text = "Visible categories (tap to hide or show; long-press tabs in drawer to add/edit)",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val visible = settings.visibleCategories
-                for (category in dev.uzukip.launcher.model.AppCategory.entries) {
-                    val isVisible = category in visible
+                val visibleIds = settings.visibleDrawerCategories.map { it.id }.toSet()
+                for (category in settings.allDrawerCategories) {
+                    val isVisible = category.id in visibleIds
                     FilterChip(
                         selected = isVisible,
                         onClick = {
@@ -1257,7 +1358,7 @@ private fun DrawerSettings(
                                 val nextHidden = current.hiddenCategoryIds.toMutableSet()
                                 if (category.id in nextHidden) {
                                     nextHidden.remove(category.id)
-                                } else if (current.visibleCategories.size > 1) {
+                                } else if (current.visibleDrawerCategories.size > 1) {
                                     nextHidden.add(category.id)
                                 }
                                 current.copy(hiddenCategoryIds = nextHidden)
@@ -1978,23 +2079,56 @@ private fun AppDrawerPreviewCard(
             }
 
             if (settings.showCategoryBar) {
-                val visibleCats = settings.visibleCategories
+                val visibleCats = settings.visibleDrawerCategories
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(Color.White.copy(alpha = 0.08f))
-                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
-                    visibleCats.forEachIndexed { idx, cat ->
-                        Text(
-                            text = cat.shortLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            color = if (idx == 0) scheme.primary else mutedColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    visibleCats.take(6).forEachIndexed { idx, cat ->
+                        val isSelected = idx == 0
+                        val tabTint = if (isSelected) {
+                            if (settings.surfaceStyle == SurfaceStyle.MATERIAL_EXPRESSIVE) scheme.onPrimaryContainer
+                            else GlassColors.AccentSoft
+                        } else {
+                            mutedColor
+                        }
+                        val tabIcon = LauncherIconGlyphs.resolve(cat.iconKey)
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (isSelected) {
+                                        if (settings.surfaceStyle == SurfaceStyle.MATERIAL_EXPRESSIVE) scheme.primaryContainer
+                                        else GlassColors.AccentBlue.copy(alpha = 0.22f)
+                                    } else {
+                                        Color.Transparent
+                                    }
+                                )
+                                .padding(vertical = 5.dp, horizontal = 2.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(
+                                imageVector = tabIcon,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = tabTint
+                            )
+                            if (settings.showCategoryLabels) {
+                                Text(
+                                    text = cat.shortLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                    color = tabTint,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }

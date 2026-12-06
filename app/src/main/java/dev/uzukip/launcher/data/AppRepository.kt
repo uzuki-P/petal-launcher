@@ -30,7 +30,7 @@ class AppRepository(private val context: Context) {
     private val launcherApps: LauncherApps? = context.getSystemService(LauncherApps::class.java)
 
     suspend fun loadInstalledApps(
-        categoryOverrides: Map<String, AppCategory>
+        categoryOverrides: Map<String, String>
     ): List<AppInfo> = withContext(Dispatchers.IO) {
         val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
@@ -65,11 +65,12 @@ class AppRepository(private val context: Context) {
                             }.getOrDefault(0L)
                         }
                     }
+                    val overrideId = categoryOverrides[pkg]
                     val category = AppCategorizer.categorize(
                         packageName = pkg,
                         label = label,
                         applicationInfo = appInfo,
-                        overrideCategory = categoryOverrides[pkg]
+                        overrideCategory = AppCategory.fromId(overrideId)
                     )
                     AppInfo(
                         packageName = pkg,
@@ -77,7 +78,9 @@ class AppRepository(private val context: Context) {
                         label = label,
                         category = category,
                         isSystemApp = isSystem,
-                        firstInstallTimeMs = firstInstallTime
+                        firstInstallTimeMs = firstInstallTime,
+                        defaultLabel = label,
+                        categoryId = overrideId ?: category.id
                     )
                 }.onFailure { err ->
                     CrashLogStore.log("Apps", "Skipping malformed app entry", err)

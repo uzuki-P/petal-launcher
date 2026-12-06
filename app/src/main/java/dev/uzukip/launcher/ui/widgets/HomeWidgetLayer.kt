@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -19,12 +20,24 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material3.FilledTonalIconToggleButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -33,7 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -42,15 +55,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import dev.uzukip.launcher.diagnostics.CrashLogStore
 import dev.uzukip.launcher.model.HomeWidgetItem
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
@@ -67,6 +85,7 @@ fun HomeWidgetCanvas(
 ) {
     val context = LocalContext.current
     val appWidgetManager = remember(context) { AppWidgetManager.getInstance(context) }
+    val sortedWidgets = remember(widgets) { widgets.sortedBy { it.zIndex } }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val density = LocalDensity.current
@@ -75,35 +94,34 @@ fun HomeWidgetCanvas(
         val cellWidthPx = canvasWidthPx / HomeWidgetItem.GRID_COLUMNS
         val cellHeightPx = canvasHeightPx / HomeWidgetItem.GRID_ROWS
 
-        widgets.forEach { widget ->
-            val providerInfo = remember(widget.appWidgetId) {
-                runCatching { appWidgetManager.getAppWidgetInfo(widget.appWidgetId) }
-                    .onFailure { err ->
-                        CrashLogStore.log("Widgets", "getAppWidgetInfo failed for ${widget.appWidgetId}", err)
-                    }
-                    .getOrNull()
-            }
-            if (providerInfo != null) {
-                val isEditing = editingWidgetId == widget.appWidgetId
-                PlacedWidgetBox(
-                    widget = widget,
-                    providerInfo = providerInfo,
-                    isEditing = isEditing,
-                    cellWidthPx = cellWidthPx,
-                    cellHeightPx = cellHeightPx,
-                    canvasWidthPx = canvasWidthPx,
-                    canvasHeightPx = canvasHeightPx,
-                    getOrCreateHostView = getOrCreateHostView,
-                    onLongPress = { onEnterEditMode(widget.appWidgetId) },
-                    onCommitWidget = onUpdateWidget,
-                    onRemove = { onRemoveWidget(widget.appWidgetId) },
-                    onConfigure = if (providerInfo.configure != null) {
-                        { onConfigureWidget(widget.appWidgetId, providerInfo) }
-                    } else {
-                        null
-                    },
-                    onDone = onExitEditMode
-                )
+        sortedWidgets.forEach { widget ->
+            key(widget.appWidgetId) {
+                val providerInfo = remember(appWidgetManager) {
+                    runCatching { appWidgetManager.getAppWidgetInfo(widget.appWidgetId) }
+                        .onFailure { err ->
+                            CrashLogStore.log("Widgets", "getAppWidgetInfo failed for ${widget.appWidgetId}", err)
+                        }
+                        .getOrNull()
+                }
+                if (providerInfo != null) {
+                    PlacedWidgetBox(
+                        widget = widget,
+                        providerInfo = providerInfo,
+                        isEditing = editingWidgetId == widget.appWidgetId,
+                        cellWidthPx = cellWidthPx,
+                        cellHeightPx = cellHeightPx,
+                        getOrCreateHostView = getOrCreateHostView,
+                        onLongPress = { onEnterEditMode(widget.appWidgetId) },
+                        onCommitWidget = onUpdateWidget,
+                        onRemove = { onRemoveWidget(widget.appWidgetId) },
+                        onConfigure = if (providerInfo.configure != null) {
+                            { onConfigureWidget(widget.appWidgetId, providerInfo) }
+                        } else {
+                            null
+                        },
+                        onDone = onExitEditMode
+                    )
+                }
             }
         }
     }
@@ -116,8 +134,6 @@ private fun PlacedWidgetBox(
     isEditing: Boolean,
     cellWidthPx: Float,
     cellHeightPx: Float,
-    canvasWidthPx: Float,
-    canvasHeightPx: Float,
     getOrCreateHostView: (Int, AppWidgetProviderInfo) -> PetalAppWidgetHostView?,
     onLongPress: () -> Unit,
     onCommitWidget: (HomeWidgetItem) -> Unit,
@@ -128,16 +144,15 @@ private fun PlacedWidgetBox(
     val density = LocalDensity.current
     val scheme = MaterialTheme.colorScheme
     var draft by remember(widget.appWidgetId) { mutableStateOf(widget.clamped()) }
-    LaunchedEffect(widget) {
-        draft = widget.clamped()
+    LaunchedEffect(widget, isEditing) {
+        if (!isEditing) draft = widget.clamped()
     }
 
-    val latestDraft by rememberUpdatedState(draft)
     val latestCommit by rememberUpdatedState(onCommitWidget)
     val latestOnLongPress by rememberUpdatedState(onLongPress)
 
-    val xPx = draft.col * cellWidthPx
-    val yPx = draft.row * cellHeightPx
+    val xPx = draft.col * cellWidthPx + with(density) { draft.offsetXDp.dp.toPx() }
+    val yPx = draft.row * cellHeightPx + with(density) { draft.offsetYDp.dp.toPx() }
     val wPx = draft.colSpan * cellWidthPx
     val hPx = draft.rowSpan * cellHeightPx
 
@@ -154,9 +169,10 @@ private fun PlacedWidgetBox(
         updateWidgetHostSize(hostView, widthDpInt, heightDpInt)
     }
 
+    val horizontalDirection = if (isEditing && LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
     Box(
         modifier = Modifier
-            .zIndex(if (isEditing) 3f else 1f)
+            .zIndex(if (isEditing) 100f else (1f + (widget.zIndex - HomeWidgetItem.MIN_Z_INDEX) * 0.01f))
             .offset { IntOffset(xPx.roundToInt(), yPx.roundToInt()) }
             .size(width = widthDp, height = heightDp)
     ) {
@@ -181,39 +197,59 @@ private fun PlacedWidgetBox(
 
         if (isEditing) {
             // Move gesture overlay over the widget body
-            var dragAccX by remember { mutableFloatStateOf(0f) }
-            var dragAccY by remember { mutableFloatStateOf(0f) }
+            val snapToGrid = draft.snapToGrid
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(scheme.primary.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
                     .border(2.dp, scheme.primary, RoundedCornerShape(18.dp))
-                    .pointerInput(widget.appWidgetId, cellWidthPx, cellHeightPx) {
+                    .pointerInput(cellWidthPx, cellHeightPx, snapToGrid, horizontalDirection) {
+                        var dragCols = 0f
+                        var dragRows = 0f
+                        val maxOffsetDp = HomeWidgetItem.MAX_FINE_OFFSET_DP
+                        val maxOffsetPx = maxOffsetDp.dp.toPx()
                         detectDragGestures(
                             onDragStart = {
-                                dragAccX = 0f
-                                dragAccY = 0f
+                                if (snapToGrid) {
+                                    dragCols = 0f
+                                    dragRows = 0f
+                                } else {
+                                    dragCols = draft.col + draft.offsetXDp.dp.toPx() / cellWidthPx
+                                    dragRows = draft.row + draft.offsetYDp.dp.toPx() / cellHeightPx
+                                }
                             },
-                            onDragEnd = { latestCommit(latestDraft) },
-                            onDragCancel = { latestCommit(latestDraft) },
+                            onDragEnd = { latestCommit(draft) },
+                            onDragCancel = { latestCommit(draft) },
                             onDrag = { change, dragAmount ->
                                 change.consume()
-                                dragAccX += dragAmount.x
-                                dragAccY += dragAmount.y
-                                val deltaCols = (dragAccX / cellWidthPx).toInt()
-                                val deltaRows = (dragAccY / cellHeightPx).toInt()
-                                if (deltaCols != 0 || deltaRows != 0) {
-                                    dragAccX -= deltaCols * cellWidthPx
-                                    dragAccY -= deltaRows * cellHeightPx
-                                    draft = draft.copy(
-                                        col = (draft.col + deltaCols).coerceIn(
-                                            0,
-                                            HomeWidgetItem.GRID_COLUMNS - draft.colSpan
-                                        ),
-                                        row = (draft.row + deltaRows).coerceIn(
-                                            0,
-                                            HomeWidgetItem.GRID_ROWS - draft.rowSpan
+                                val current = draft
+                                val maxCol = HomeWidgetItem.GRID_COLUMNS - current.colSpan
+                                val maxRow = HomeWidgetItem.GRID_ROWS - current.rowSpan
+                                dragCols += dragAmount.x * horizontalDirection / cellWidthPx
+                                dragRows += dragAmount.y / cellHeightPx
+                                if (snapToGrid) {
+                                    val deltaCols = dragCols.toInt()
+                                    val deltaRows = dragRows.toInt()
+                                    if (deltaCols != 0 || deltaRows != 0) {
+                                        dragCols -= deltaCols
+                                        dragRows -= deltaRows
+                                        draft = current.copy(
+                                            col = (current.col + deltaCols).coerceIn(0, maxCol),
+                                            row = (current.row + deltaRows).coerceIn(0, maxRow)
                                         )
+                                    }
+                                } else {
+                                    dragCols = dragCols.coerceIn(0f, maxCol.toFloat())
+                                    dragRows = dragRows.coerceIn(0f, maxRow.toFloat())
+                                    val col = fineDragCell(dragCols, current.col, maxOffsetPx / cellWidthPx)
+                                    val row = fineDragCell(dragRows, current.row, maxOffsetPx / cellHeightPx)
+                                    draft = current.copy(
+                                        col = col,
+                                        row = row,
+                                        offsetXDp = ((dragCols - col) * cellWidthPx).toDp().value
+                                            .coerceIn(-maxOffsetDp, maxOffsetDp),
+                                        offsetYDp = ((dragRows - row) * cellHeightPx).toDp().value
+                                            .coerceIn(-maxOffsetDp, maxOffsetDp)
                                     )
                                 }
                             }
@@ -237,7 +273,7 @@ private fun PlacedWidgetBox(
                         deltaCols * cellWidthPx
                     } else 0f
                 },
-                onCommit = { latestCommit(latestDraft) }
+                onCommit = { latestCommit(draft) }
             )
 
             // Right edge resize handle
@@ -257,7 +293,7 @@ private fun PlacedWidgetBox(
                         deltaCols * cellWidthPx
                     } else 0f
                 },
-                onCommit = { latestCommit(latestDraft) }
+                onCommit = { latestCommit(draft) }
             )
 
             // Top edge resize handle
@@ -276,7 +312,7 @@ private fun PlacedWidgetBox(
                         deltaRows * cellHeightPx
                     } else 0f
                 },
-                onCommit = { latestCommit(latestDraft) }
+                onCommit = { latestCommit(draft) }
             )
 
             // Bottom edge resize handle
@@ -296,80 +332,213 @@ private fun PlacedWidgetBox(
                         deltaRows * cellHeightPx
                     } else 0f
                 },
-                onCommit = { latestCommit(latestDraft) }
+                onCommit = { latestCommit(draft) }
             )
         }
     }
 
-    // Floating widget edit toolbar positioned cleanly above (or below if near top)
     if (isEditing) {
-        val showBelow = yPx < with(density) { 64.dp.toPx() }
-        val toolbarY = if (showBelow) {
-            (yPx + hPx + with(density) { 14.dp.toPx() })
-                .coerceAtMost(canvasHeightPx - with(density) { 52.dp.toPx() })
-        } else {
-            (yPx - with(density) { 54.dp.toPx() }).coerceAtLeast(with(density) { 4.dp.toPx() })
-        }
-        val toolbarX = (xPx + wPx / 2f - with(density) { 110.dp.toPx() })
-            .coerceIn(with(density) { 8.dp.toPx() }, (canvasWidthPx - with(density) { 228.dp.toPx() }).coerceAtLeast(8f))
+        var showFineControls by remember { mutableStateOf(false) }
 
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = scheme.surfaceContainerHigh,
-            contentColor = scheme.onSurface,
-            tonalElevation = 6.dp,
-            shadowElevation = 8.dp,
-            modifier = Modifier
-                .zIndex(4f)
-                .offset { IntOffset(toolbarX.roundToInt(), toolbarY.roundToInt()) }
+        fun commitEdit(updated: HomeWidgetItem) {
+            draft = updated.clamped()
+            latestCommit(draft)
+        }
+
+        FloatingWidgetControls(
+            widgetCenterXPx = xPx + wPx / 2f,
+            widgetTopPx = yPx,
+            widgetBottomPx = yPx + hPx
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = scheme.surfaceContainerHigh,
+                contentColor = scheme.onSurface,
+                tonalElevation = 6.dp,
+                shadowElevation = 8.dp
             ) {
-                Text(
-                    text = "${draft.colSpan}×${draft.rowSpan}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = scheme.primary,
-                    modifier = Modifier.padding(horizontal = 6.dp)
-                )
-                if (onConfigure != null) {
-                    IconButton(
-                        onClick = onConfigure,
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "${draft.colSpan}×${draft.rowSpan}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.primary,
+                        modifier = Modifier.padding(horizontal = 6.dp)
+                    )
+                    FilledTonalIconToggleButton(
+                        checked = showFineControls,
+                        onCheckedChange = { showFineControls = it },
                         modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
-                            Icons.Outlined.Tune,
-                            contentDescription = "Configure widget",
+                            Icons.Rounded.Layers,
+                            contentDescription = "Fine position & elevation",
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                }
-                IconButton(
-                    onClick = onRemove,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        Icons.Outlined.Delete,
-                        contentDescription = "Remove widget",
-                        tint = scheme.error,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onDone,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        Icons.Rounded.Check,
-                        contentDescription = "Done editing widget",
-                        tint = scheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    if (onConfigure != null) {
+                        IconButton(
+                            onClick = onConfigure,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                Icons.Outlined.Tune,
+                                contentDescription = "Configure widget",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onRemove,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.Delete,
+                            contentDescription = "Remove widget",
+                            tint = scheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onDone,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Check,
+                            contentDescription = "Done editing widget",
+                            tint = scheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
+
+            if (showFineControls) {
+                FineWidgetControls(
+                    widget = draft,
+                    onNudge = { dx, dy ->
+                        commitEdit(
+                            draft.copy(
+                                offsetXDp = draft.offsetXDp + dx * horizontalDirection,
+                                offsetYDp = draft.offsetYDp + dy
+                            )
+                        )
+                    },
+                    onReset = { commitEdit(draft.copy(offsetXDp = 0f, offsetYDp = 0f)) },
+                    onChangeLayer = { commitEdit(draft.copy(zIndex = draft.zIndex + it)) },
+                    onToggleSnap = { commitEdit(draft.copy(snapToGrid = !draft.snapToGrid)) }
+                )
+            }
         }
+    }
+}
+
+private fun fineDragCell(position: Float, currentCell: Int, maxOffset: Float): Int {
+    val cell = currentCell + (position - currentCell).toInt()
+    // A wide cell can exceed the allowed fine offset before the next grid line.
+    return if (abs(position - cell) <= maxOffset) cell else position.roundToInt()
+}
+
+@Composable
+private fun FloatingWidgetControls(
+    widgetCenterXPx: Float,
+    widgetTopPx: Float,
+    widgetBottomPx: Float,
+    content: @Composable () -> Unit
+) {
+    Layout(content = content, modifier = Modifier.fillMaxSize().zIndex(101f)) { measurables, constraints ->
+        val childConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+        val toolbar = measurables[0].measure(childConstraints)
+        val remainingHeight = constraints.maxHeight - toolbar.height
+        val panelGap = 6.dp.roundToPx().coerceAtMost(remainingHeight)
+        val panel = measurables.getOrNull(1)?.measure(
+            childConstraints.copy(maxHeight = remainingHeight - panelGap)
+        )
+        val panelHeight = if (panel == null) 0 else panel.height + panelGap
+        val controlsHeight = toolbar.height + panelHeight
+        val widgetGap = 12.dp.roundToPx()
+        val spaceAbove = widgetTopPx - widgetGap
+        val spaceBelow = constraints.maxHeight - widgetBottomPx - widgetGap
+        val above = spaceAbove >= controlsHeight || (spaceBelow < controlsHeight && spaceAbove >= spaceBelow)
+        val top = if (above) spaceAbove - controlsHeight else widgetBottomPx + widgetGap
+        val y = top.roundToInt().coerceIn(0, constraints.maxHeight - controlsHeight)
+
+        fun xFor(width: Int): Int = (widgetCenterXPx - width / 2f).roundToInt()
+            .coerceIn(0, constraints.maxWidth - width)
+
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            toolbar.placeRelative(xFor(toolbar.width), y + if (above) panelHeight else 0)
+            if (panel != null) {
+                panel.placeRelative(xFor(panel.width), if (above) y else y + toolbar.height + panelGap)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FineWidgetControls(
+    widget: HomeWidgetItem,
+    onNudge: (Float, Float) -> Unit,
+    onReset: () -> Unit,
+    onChangeLayer: (Int) -> Unit,
+    onToggleSnap: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = scheme.surfaceContainerHigh,
+        contentColor = scheme.onSurface,
+        tonalElevation = 6.dp,
+        shadowElevation = 8.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                WidgetControlButton(Icons.Rounded.ChevronLeft, "Nudge left", { onNudge(-2f, 0f) })
+                WidgetControlButton(Icons.Rounded.KeyboardArrowUp, "Nudge up", { onNudge(0f, -2f) })
+                WidgetControlButton(Icons.Rounded.KeyboardArrowDown, "Nudge down", { onNudge(0f, 2f) })
+                WidgetControlButton(Icons.Rounded.ChevronRight, "Nudge right", { onNudge(2f, 0f) })
+                WidgetControlButton(
+                    Icons.Rounded.RestartAlt, "Reset fine position", onReset,
+                    enabled = widget.offsetXDp != 0f || widget.offsetYDp != 0f
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                WidgetControlButton(
+                    Icons.Rounded.Remove, "Send backward", { onChangeLayer(-1) },
+                    enabled = widget.zIndex > HomeWidgetItem.MIN_Z_INDEX
+                )
+                Text("Layer ${widget.zIndex}", style = MaterialTheme.typography.labelLarge)
+                WidgetControlButton(
+                    Icons.Rounded.Add, "Bring forward", { onChangeLayer(1) },
+                    enabled = widget.zIndex < HomeWidgetItem.MAX_Z_INDEX
+                )
+            }
+            FilterChip(
+                selected = widget.snapToGrid,
+                onClick = onToggleSnap,
+                label = { Text(if (widget.snapToGrid) "Grid snap: On" else "Grid snap: Off") }
+            )
+        }
+    }
+}
+
+@Composable
+private fun WidgetControlButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true
+) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(40.dp)) {
+        Icon(icon, contentDescription = label, modifier = Modifier.size(20.dp))
     }
 }
 

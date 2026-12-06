@@ -26,6 +26,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
@@ -34,6 +37,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.OpenWith
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -91,7 +95,8 @@ fun FolderOpenDialog(
     onSortApps: (descending: Boolean) -> Unit,
     onRenameFolder: () -> Unit,
     onAddApps: () -> Unit,
-    onDeleteFolder: () -> Unit
+    onDeleteFolder: () -> Unit,
+    onPickColor: (() -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     val badgeCounts = if (settings.showNotificationBadges) {
@@ -182,6 +187,11 @@ fun FolderOpenDialog(
                                 }
                             )
                         }
+                    }
+                }
+                if (onPickColor != null) {
+                    IconButton(onClick = onPickColor) {
+                        Icon(Icons.Outlined.Palette, contentDescription = "Folder color", tint = mutedColor)
                     }
                 }
                 IconButton(onClick = onAddApps) {
@@ -381,7 +391,8 @@ fun FolderActionsDialog(
     onRename: () -> Unit,
     onAddApps: () -> Unit,
     onMoveIcon: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onPickColor: (() -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     Dialog(onDismissRequest = onDismiss) {
@@ -443,6 +454,12 @@ fun FolderActionsDialog(
                 FolderActionRow(Icons.Outlined.Edit, "Rename folder") {
                     onDismiss()
                     onRename()
+                }
+                if (onPickColor != null) {
+                    FolderActionRow(Icons.Outlined.Palette, "Folder color") {
+                        onDismiss()
+                        onPickColor()
+                    }
                 }
                 FolderActionRow(Icons.Outlined.OpenWith, "Move folder") {
                     onDismiss()
@@ -656,9 +673,75 @@ fun AddAppsToFolderDialog(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun FolderColorPickerDialog(
+    folderName: String,
+    currentColor: Long?,
+    onDismiss: () -> Unit,
+    onSelectColor: (Long?) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val swatches = remember {
+        listOf(
+            0xFF1C2338L, 0xFF3B82F6L, 0xFF5B6CE1L, 0xFF8B5CF6L,
+            0xFF2E7D6FL, 0xFF16A34AL, 0xFFD96B43L, 0xFFB4536CL,
+            0xFFEAB308L, 0xFFF2F4F8L
+        )
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Folder color") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Choose a custom icon background for \"$folderName\".",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    swatches.forEach { argb ->
+                        val selected = currentColor == argb
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(argb.toInt()))
+                                .then(
+                                    if (selected) Modifier.border(2.5.dp, scheme.primary, CircleShape)
+                                    else Modifier.border(1.dp, scheme.outlineVariant, CircleShape)
+                                )
+                                .clickable(role = Role.Button) {
+                                    onSelectColor(argb)
+                                    onDismiss()
+                                }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+        dismissButton = {
+            if (currentColor != null) {
+                TextButton(
+                    onClick = {
+                        onSelectColor(null)
+                        onDismiss()
+                    }
+                ) { Text("Use default") }
+            }
+        }
+    )
+}
+
 @Composable
 fun CustomSortProtectionDialog(
-    category: AppCategory,
+    categoryLabel: String,
     onDismiss: () -> Unit,
     onConfirmCustomOrder: () -> Unit
 ) {
@@ -667,7 +750,7 @@ fun CustomSortProtectionDialog(
         title = { Text("Switch to custom order?") },
         text = {
             Text(
-                "${category.label} is currently sorted automatically (A–Z). Moving icons will switch this category to manual order and ignore automatic sorting. You can restore automatic sorting anytime from the category menu."
+                "$categoryLabel is currently sorted automatically (A-Z). Moving icons will switch this category to manual order and ignore automatic sorting. You can restore automatic sorting anytime from the category menu."
             )
         },
         confirmButton = {
@@ -680,5 +763,18 @@ fun CustomSortProtectionDialog(
                 Text("Cancel")
             }
         }
+    )
+}
+
+@Composable
+fun CustomSortProtectionDialog(
+    category: AppCategory,
+    onDismiss: () -> Unit,
+    onConfirmCustomOrder: () -> Unit
+) {
+    CustomSortProtectionDialog(
+        categoryLabel = category.label,
+        onDismiss = onDismiss,
+        onConfirmCustomOrder = onConfirmCustomOrder
     )
 }

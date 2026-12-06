@@ -479,6 +479,15 @@ class MainActivity : FragmentActivity() {
                 onLaunchHomeShortcut = viewModel::launchHomeShortcut,
                 onUpdateHomeShortcut = viewModel::updateHomeShortcut,
                 onRemoveHomeShortcut = viewModel::removeHomeShortcut,
+                onCreateHomeFolder = viewModel::createHomeFolder,
+                onUpdateHomeFolder = viewModel::updateHomeFolder,
+                onRenameHomeFolder = viewModel::renameHomeFolder,
+                onSetHomeFolderColor = viewModel::setHomeFolderColor,
+                onDeleteHomeFolder = viewModel::deleteHomeFolder,
+                onAddAppToHomeFolder = viewModel::addAppToHomeFolder,
+                onRemoveAppFromHomeFolder = viewModel::removeAppFromHomeFolder,
+                onReorderHomeFolderApp = viewModel::reorderHomeFolderApp,
+                onSortHomeFolderApps = viewModel::sortHomeFolderApps,
                 onOpenDrawer = {
                     editingWidgetId = null
                     viewModel.openDrawer()
@@ -487,9 +496,16 @@ class MainActivity : FragmentActivity() {
                     editingWidgetId = null
                     viewModel.openSettings()
                 },
+                onOpenSettingsRoute = { route ->
+                    editingWidgetId = null
+                    viewModel.openSettings(route)
+                },
                 onLaunchApp = viewModel::launchApp,
                 onLaunchShortcut = viewModel::launchShortcut,
                 onMoveCategory = viewModel::moveAppToCategory,
+                onMoveCategoryId = viewModel::moveAppToCategoryId,
+                onRenameApp = viewModel::setAppCustomLabel,
+                onEditAppIcon = viewModel::setAppCustomIcon,
                 onRequestHideApp = { app -> pendingHideApp = app },
                 onOpenAppInfo = appRepository::openAppInfo,
                 onRequestUninstall = appRepository::requestUninstall,
@@ -510,6 +526,7 @@ class MainActivity : FragmentActivity() {
                     appRepository = appRepository,
                     onClose = ::closeOverlay,
                     onSelectCategory = viewModel::selectCategory,
+                    onSelectCategoryId = viewModel::selectCategoryId,
                     onSearchQueryChange = viewModel::updateSearchQuery,
                     onClearSearchFocusRequest = viewModel::clearSearchFocusRequest,
                     onLaunchApp = viewModel::launchApp,
@@ -517,20 +534,41 @@ class MainActivity : FragmentActivity() {
                     onAddAppToHome = viewModel::addAppToHome,
                     onAddShortcutToHome = viewModel::addShortcutToHome,
                     onMoveCategory = viewModel::moveAppToCategory,
+                    onMoveCategoryId = viewModel::moveAppToCategoryId,
+                    onRenameApp = viewModel::setAppCustomLabel,
+                    onEditAppIcon = viewModel::setAppCustomIcon,
                     onPinToDock = viewModel::pinAppToDock,
                     onRequestHideApp = { app -> pendingHideApp = app },
                     onOpenAppInfo = appRepository::openAppInfo,
                     onRequestUninstall = appRepository::requestUninstall,
                     onCreateFolder = viewModel::createFolder,
+                    onCreateFolderInCategory = viewModel::createFolderInCategory,
                     onRenameFolder = viewModel::renameFolder,
+                    onSetFolderColor = viewModel::setDrawerFolderColor,
                     onDeleteFolder = viewModel::deleteFolder,
                     onAddAppToFolder = viewModel::addAppToFolder,
                     onRemoveAppFromFolder = viewModel::removeAppFromFolder,
                     onReorderFolderApp = viewModel::reorderFolderApp,
                     onSortFolderApps = viewModel::sortFolderApps,
                     onEnableCustomOrder = viewModel::enableCustomOrderForCategory,
+                    onEnableCustomOrderById = viewModel::enableCustomOrderForCategoryId,
                     onReorderCategoryEntry = viewModel::reorderCategoryEntry,
+                    onReorderCategoryEntryById = viewModel::reorderCategoryEntryById,
                     onResetCategoryAutoSort = viewModel::resetCategoryToAutoSort,
+                    onResetCategoryAutoSortById = viewModel::resetCategoryToAutoSortById,
+                    onAddCustomCategory = viewModel::addCustomCategory,
+                    onRenameCategory = viewModel::renameCategory,
+                    onSetCategoryIcon = viewModel::setCategoryIcon,
+                    onHideCategory = { catId ->
+                        viewModel.updateSettings { current ->
+                            if (current.visibleDrawerCategories.size > 1) {
+                                current.copy(hiddenCategoryIds = current.hiddenCategoryIds + catId)
+                            } else {
+                                current
+                            }
+                        }
+                    },
+                    onRemoveCustomCategory = viewModel::removeCustomCategory,
                     onOpenHiddenVault = ::openVault,
                     onOpenSettings = viewModel::openSettings,
                     onHapticFeedback = triggerHaptic,

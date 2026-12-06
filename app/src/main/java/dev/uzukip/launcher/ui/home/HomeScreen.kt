@@ -34,7 +34,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Widgets
@@ -71,14 +73,23 @@ import dev.uzukip.launcher.data.AppRepository
 import dev.uzukip.launcher.data.AppShortcutItem
 import dev.uzukip.launcher.model.AppCategory
 import dev.uzukip.launcher.model.AppInfo
+import dev.uzukip.launcher.model.CustomIconOverride
 import dev.uzukip.launcher.model.DockPage
+import dev.uzukip.launcher.model.DrawerFolder
 import dev.uzukip.launcher.model.GestureAction
+import dev.uzukip.launcher.model.HomeFolderItem
 import dev.uzukip.launcher.model.HomeShortcutItem
 import dev.uzukip.launcher.model.HomeWidgetItem
 import dev.uzukip.launcher.model.LauncherSettings
+import dev.uzukip.launcher.model.SettingsRoute
 import dev.uzukip.launcher.platform.NotificationBadgeStore
 import dev.uzukip.launcher.ui.LauncherUiState
 import dev.uzukip.launcher.ui.components.AppActionDialog
+import dev.uzukip.launcher.ui.drawer.AddAppsToFolderDialog
+import dev.uzukip.launcher.ui.drawer.FolderActionsDialog
+import dev.uzukip.launcher.ui.drawer.FolderColorPickerDialog
+import dev.uzukip.launcher.ui.drawer.FolderNameDialog
+import dev.uzukip.launcher.ui.drawer.FolderOpenDialog
 import dev.uzukip.launcher.ui.icons.AdaptiveAppIcon
 import dev.uzukip.launcher.ui.theme.GlassColors
 import dev.uzukip.launcher.ui.theme.launcherSurface
@@ -104,11 +115,26 @@ fun HomeScreen(
     onLaunchHomeShortcut: (HomeShortcutItem) -> Unit,
     onUpdateHomeShortcut: (HomeShortcutItem) -> Unit,
     onRemoveHomeShortcut: (String) -> Unit,
+    onCreateHomeFolder: (name: String, initialPackages: List<String>, customColor: Long?) -> Unit = { _, _, _ -> },
+    onUpdateHomeFolder: (HomeFolderItem) -> Unit = {},
+    onRenameHomeFolder: (folderId: String, newName: String) -> Unit = { _, _ -> },
+    onSetHomeFolderColor: (folderId: String, colorArgb: Long?) -> Unit = { _, _ -> },
+    onDeleteHomeFolder: (folderId: String) -> Unit = {},
+    onAddAppToHomeFolder: (folderId: String, packageName: String) -> Unit = { _, _ -> },
+    onRemoveAppFromHomeFolder: (folderId: String, packageName: String) -> Unit = { _, _ -> },
+    onReorderHomeFolderApp: (folderId: String, fromPackage: String, toPackage: String) -> Unit = { _, _, _ -> },
+    onSortHomeFolderApps: (folderId: String, descending: Boolean) -> Unit = { _, _ -> },
     onOpenDrawer: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSettingsRoute: (SettingsRoute) -> Unit = { onOpenSettings() },
     onLaunchApp: (AppInfo) -> Unit,
     onLaunchShortcut: (AppShortcutItem) -> Unit,
     onMoveCategory: (packageName: String, category: AppCategory) -> Unit,
+    onMoveCategoryId: (packageName: String, categoryId: String) -> Unit = { pkg, id ->
+        AppCategory.fromId(id)?.let { onMoveCategory(pkg, it) }
+    },
+    onRenameApp: (packageName: String, newLabel: String?) -> Unit = { _, _ -> },
+    onEditAppIcon: (packageName: String, override: CustomIconOverride?) -> Unit = { _, _ -> },
     onRequestHideApp: (AppInfo) -> Unit,
     onOpenAppInfo: (packageName: String) -> Unit,
     onRequestUninstall: (packageName: String) -> Unit,
@@ -123,7 +149,16 @@ fun HomeScreen(
     var showHomeMenu by remember { mutableStateOf(false) }
     var showWidgetPicker by remember { mutableStateOf(false) }
     var showShortcutPicker by remember { mutableStateOf(false) }
+    var creatingHomeFolder by remember { mutableStateOf(false) }
     var movingShortcutId by remember { mutableStateOf<String?>(null) }
+    var movingFolderId by remember { mutableStateOf<String?>(null) }
+    var openHomeFolderId by remember { mutableStateOf<String?>(null) }
+    var actionHomeFolder by remember { mutableStateOf<HomeFolderItem?>(null) }
+    var renamingHomeFolder by remember { mutableStateOf<HomeFolderItem?>(null) }
+    var coloringHomeFolder by remember { mutableStateOf<HomeFolderItem?>(null) }
+    var addingAppsHomeFolderId by remember { mutableStateOf<String?>(null) }
+    var homeFolderAppAction by remember { mutableStateOf<Pair<AppInfo, String>?>(null) }
+    var homeFolderReorderPackage by remember { mutableStateOf<String?>(null) }
     var actionHomeShortcut by remember { mutableStateOf<HomeShortcutItem?>(null) }
     var editedSlot by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var actionDockApp by remember { mutableStateOf<Triple<AppInfo, Int, Int>?>(null) }
@@ -153,6 +188,7 @@ fun HomeScreen(
     val hapticFeedback by rememberUpdatedState(onHapticFeedback)
     val currentEditingWidgetId by rememberUpdatedState(editingWidgetId)
     val currentMovingShortcutId by rememberUpdatedState(movingShortcutId)
+    val currentMovingFolderId by rememberUpdatedState(movingFolderId)
 
     Box(
         modifier = modifier
@@ -162,20 +198,23 @@ fun HomeScreen(
                     onTap = {
                         if (currentEditingWidgetId != null) onExitWidgetEditMode()
                         if (currentMovingShortcutId != null) movingShortcutId = null
+                        if (currentMovingFolderId != null) movingFolderId = null
                     },
                     onDoubleTap = {
-                        if (currentEditingWidgetId != null || currentMovingShortcutId != null) {
+                        if (currentEditingWidgetId != null || currentMovingShortcutId != null || currentMovingFolderId != null) {
                             onExitWidgetEditMode()
                             movingShortcutId = null
+                            movingFolderId = null
                         } else {
                             doubleTap()
                         }
                     },
                     onLongPress = {
                         hapticFeedback()
-                        if (currentEditingWidgetId != null || currentMovingShortcutId != null) {
+                        if (currentEditingWidgetId != null || currentMovingShortcutId != null || currentMovingFolderId != null) {
                             onExitWidgetEditMode()
                             movingShortcutId = null
+                            movingFolderId = null
                         } else {
                             showHomeMenu = true
                         }
@@ -196,7 +235,7 @@ fun HomeScreen(
                         totalY += dragAmount.y
                     },
                     onDragEnd = {
-                        if (currentEditingWidgetId == null && currentMovingShortcutId == null) {
+                        if (currentEditingWidgetId == null && currentMovingShortcutId == null && currentMovingFolderId == null) {
                             if (abs(totalY) >= abs(totalX)) {
                                 when {
                                     totalY <= -threshold -> swipeUp()
@@ -276,6 +315,32 @@ fun HomeScreen(
                         onRemoveHomeShortcut(id)
                     },
                     onExitMoveMode = { movingShortcutId = null },
+                    modifier = Modifier.fillMaxSize()
+                )
+                HomeFolderLayer(
+                    folders = uiState.homeFolders,
+                    resolveApp = uiState::resolveApp,
+                    hiddenPackages = hiddenPackages,
+                    appRepository = appRepository,
+                    settings = settings,
+                    movingFolderId = movingFolderId,
+                    onOpenFolder = { folder ->
+                        if (editingWidgetId != null) onExitWidgetEditMode()
+                        movingShortcutId = null
+                        movingFolderId = null
+                        openHomeFolderId = folder.id
+                    },
+                    onLongPressFolder = { folder ->
+                        hapticFeedback()
+                        if (editingWidgetId != null) onExitWidgetEditMode()
+                        actionHomeFolder = folder
+                    },
+                    onUpdateFolder = onUpdateHomeFolder,
+                    onRemoveFolder = { id ->
+                        if (movingFolderId == id) movingFolderId = null
+                        onDeleteHomeFolder(id)
+                    },
+                    onExitMoveMode = { movingFolderId = null },
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -370,10 +435,13 @@ fun HomeScreen(
         HomeBottomSheet(onDismiss = { showHomeMenu = false }) {
             val actions = listOf(
                 Triple("Add Shortcut", Icons.Rounded.AddToHomeScreen) { showShortcutPicker = true },
+                Triple("Add Folder", Icons.Rounded.CreateNewFolder) { creatingHomeFolder = true },
                 Triple("Add Widget", Icons.Rounded.Widgets) { showWidgetPicker = true },
+                Triple("Wallpaper", Icons.Rounded.Wallpaper, onOpenWallpaper),
+                Triple("Global appearance", Icons.Rounded.Palette) { onOpenSettingsRoute(SettingsRoute.APPEARANCE) },
+                Triple("Home screen", Icons.Rounded.Home) { onOpenSettingsRoute(SettingsRoute.HOME_SCREEN) },
                 Triple("App Drawer", Icons.Rounded.Apps, onOpenDrawer),
                 Triple("Launcher Settings", Icons.Rounded.Tune, onOpenSettings),
-                Triple("Wallpaper", Icons.Rounded.Wallpaper, onOpenWallpaper),
                 Triple("Default Launcher", Icons.Rounded.Home, onOpenDefaultLauncherSettings)
             )
             LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
@@ -390,6 +458,153 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    if (creatingHomeFolder) {
+        FolderNameDialog(
+            title = "New Home folder",
+            initialName = "",
+            confirmLabel = "Create",
+            onDismiss = { creatingHomeFolder = false },
+            onConfirm = { name ->
+                creatingHomeFolder = false
+                onCreateHomeFolder(name, emptyList(), null)
+            }
+        )
+    }
+
+    openHomeFolderId?.let { folderId ->
+        val folder = uiState.homeFolders.firstOrNull { it.id == folderId }
+        if (folder == null) {
+            openHomeFolderId = null
+        } else {
+            val folderApps = folder.packageNames
+                .filterNot { it in hiddenPackages }
+                .mapNotNull { uiState.resolveApp(it) }
+            val asDrawerFolder = DrawerFolder(
+                id = folder.id,
+                name = folder.name,
+                categoryId = "home",
+                packageNames = folder.packageNames,
+                customColor = folder.customColor
+            )
+            FolderOpenDialog(
+                folder = asDrawerFolder,
+                apps = folderApps,
+                appRepository = appRepository,
+                settings = uiState.settings,
+                initialReorderPackage = homeFolderReorderPackage,
+                onConsumeInitialReorder = { homeFolderReorderPackage = null },
+                onDismiss = { openHomeFolderId = null },
+                onLaunchApp = { app ->
+                    openHomeFolderId = null
+                    onLaunchApp(app)
+                },
+                onAppActions = { app -> homeFolderAppAction = app to folder.id },
+                onReorderApp = { fromPkg, toPkg -> onReorderHomeFolderApp(folder.id, fromPkg, toPkg) },
+                onSortApps = { desc -> onSortHomeFolderApps(folder.id, desc) },
+                onRenameFolder = { renamingHomeFolder = folder },
+                onAddApps = { addingAppsHomeFolderId = folder.id },
+                onDeleteFolder = {
+                    openHomeFolderId = null
+                    onDeleteHomeFolder(folder.id)
+                },
+                onPickColor = { coloringHomeFolder = folder }
+            )
+        }
+    }
+
+    actionHomeFolder?.let { folder ->
+        val asDrawerFolder = DrawerFolder(
+            id = folder.id,
+            name = folder.name,
+            categoryId = "home",
+            packageNames = folder.packageNames,
+            customColor = folder.customColor
+        )
+        FolderActionsDialog(
+            folder = asDrawerFolder,
+            onDismiss = { actionHomeFolder = null },
+            onRename = { renamingHomeFolder = folder },
+            onAddApps = { addingAppsHomeFolderId = folder.id },
+            onMoveIcon = { movingFolderId = folder.id },
+            onDelete = { onDeleteHomeFolder(folder.id) },
+            onPickColor = { coloringHomeFolder = folder }
+        )
+    }
+
+    renamingHomeFolder?.let { folder ->
+        FolderNameDialog(
+            title = "Rename folder",
+            initialName = folder.name,
+            confirmLabel = "Save",
+            onDismiss = { renamingHomeFolder = null },
+            onConfirm = { newName ->
+                renamingHomeFolder = null
+                onRenameHomeFolder(folder.id, newName)
+            }
+        )
+    }
+
+    coloringHomeFolder?.let { folder ->
+        FolderColorPickerDialog(
+            folderName = folder.name,
+            currentColor = folder.customColor,
+            onDismiss = { coloringHomeFolder = null },
+            onSelectColor = { argb -> onSetHomeFolderColor(folder.id, argb) }
+        )
+    }
+
+    addingAppsHomeFolderId?.let { folderId ->
+        val folder = uiState.homeFolders.firstOrNull { it.id == folderId }
+        if (folder == null) {
+            addingAppsHomeFolderId = null
+        } else {
+            val visibleApps = remember(uiState.allApps, hiddenPackages) {
+                uiState.allApps
+                    .filterNot { it.packageName in hiddenPackages }
+                    .distinctBy { it.packageName }
+                    .sortedBy { it.label.lowercase() }
+            }
+            val asDrawerFolder = DrawerFolder(
+                id = folder.id,
+                name = folder.name,
+                categoryId = "home",
+                packageNames = folder.packageNames,
+                customColor = folder.customColor
+            )
+            AddAppsToFolderDialog(
+                folder = asDrawerFolder,
+                candidateApps = visibleApps,
+                appRepository = appRepository,
+                settings = uiState.settings,
+                onDismiss = { addingAppsHomeFolderId = null },
+                onToggleApp = { pkg, inFolder ->
+                    if (inFolder) onRemoveAppFromHomeFolder(folder.id, pkg)
+                    else onAddAppToHomeFolder(folder.id, pkg)
+                }
+            )
+        }
+    }
+
+    homeFolderAppAction?.let { (app, folderId) ->
+        AppActionDialog(
+            app = app,
+            appRepository = appRepository,
+            settings = uiState.settings,
+            onDismiss = { homeFolderAppAction = null },
+            onLaunchShortcut = onLaunchShortcut,
+            onAddShortcutToHome = onAddShortcutToHome,
+            onMoveCategory = { category -> onMoveCategory(app.packageName, category) },
+            onMoveCategoryId = { catId -> onMoveCategoryId(app.packageName, catId) },
+            onRenameApp = { newLabel -> onRenameApp(app.packageName, newLabel) },
+            onEditAppIcon = { override -> onEditAppIcon(app.packageName, override) },
+            onRemoveFromFolder = { onRemoveAppFromHomeFolder(folderId, app.packageName) },
+            onMoveIcon = { homeFolderReorderPackage = app.packageName },
+            onRequestHideApp = { onRequestHideApp(app) },
+            onOpenAppInfo = { onOpenAppInfo(app.packageName) },
+            onRequestUninstall = { onRequestUninstall(app.packageName) }
+        )
     }
 
     if (showWidgetPicker) {
@@ -430,6 +645,9 @@ fun HomeScreen(
                 onLaunchShortcut = onLaunchShortcut,
                 onAddShortcutToHome = onAddShortcutToHome,
                 onMoveCategory = { category -> onMoveCategory(app.packageName, category) },
+                onMoveCategoryId = { catId -> onMoveCategoryId(app.packageName, catId) },
+                onRenameApp = { newLabel -> onRenameApp(app.packageName, newLabel) },
+                onEditAppIcon = { override -> onEditAppIcon(app.packageName, override) },
                 onMoveIcon = { movingShortcutId = item.id },
                 onRemoveFromHome = { onRemoveHomeShortcut(item.id) },
                 onRequestHideApp = { onRequestHideApp(app) },
@@ -460,6 +678,9 @@ fun HomeScreen(
             onAddShortcutToHome = onAddShortcutToHome,
             onAddAppToHome = { onAddAppToHome(app) },
             onMoveCategory = { category -> onMoveCategory(packageName, category) },
+            onMoveCategoryId = { catId -> onMoveCategoryId(packageName, catId) },
+            onRenameApp = { newLabel -> onRenameApp(packageName, newLabel) },
+            onEditAppIcon = { override -> onEditAppIcon(packageName, override) },
             onReplaceDockSlot = { editedSlot = pageIndex to slotIndex },
             onRemoveFromDock = { onSetDockSlot(pageIndex, slotIndex, null) },
             onRequestHideApp = { onRequestHideApp(app) },

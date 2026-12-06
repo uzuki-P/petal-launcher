@@ -3,15 +3,20 @@ package dev.uzukip.launcher
 import dev.uzukip.launcher.data.AppCategorizer
 import dev.uzukip.launcher.data.LauncherBackupManager
 import dev.uzukip.launcher.data.PersistedLauncherState
+import dev.uzukip.launcher.data.PetalBackupPayload
 import dev.uzukip.launcher.data.SecurityHelper
 import dev.uzukip.launcher.model.AppCategory
+import dev.uzukip.launcher.model.CustomIconOverride
 import dev.uzukip.launcher.model.DockPage
 import dev.uzukip.launcher.model.DrawerFolder
+import dev.uzukip.launcher.model.HomeFolderItem
 import dev.uzukip.launcher.model.LauncherSettings
 import dev.uzukip.launcher.model.VibrationStrength
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipInputStream
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -84,26 +89,125 @@ class LauncherCoreUnitTest {
                 vibrationStrength = VibrationStrength.STRONG
             ),
             dockPages = listOf(DockPage(listOf("com.whatsapp", null, null, null, null))),
+            homeFolders = listOf(HomeFolderItem("home-1", "Favorites", listOf("com.whatsapp"))),
             drawerFolders = listOf(DrawerFolder("f1", "Social", AppCategory.COMMUNICATION.id, listOf("com.whatsapp"))),
-            categoryOverrides = mapOf("com.whatsapp" to AppCategory.COMMUNICATION)
+            categoryOverrides = mapOf("com.whatsapp" to AppCategory.COMMUNICATION.id, "com.example" to "custom"),
+            appLabelOverrides = mapOf("com.whatsapp" to "Messages"),
+            appIconOverrides = mapOf("com.whatsapp" to CustomIconOverride("chat"))
         )
         val out = ByteArrayOutputStream()
         LauncherBackupManager.exportBackup(state, out)
         val bytes = out.toByteArray()
         assertTrue(bytes.isNotEmpty())
 
-        val names = mutableSetOf<String>()
+        val entries = mutableMapOf<String, String>()
         ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
-                names.add(entry.name)
+                entries[entry.name] = zis.readBytes().decodeToString()
                 zis.closeEntry()
                 entry = zis.nextEntry
             }
         }
-        assertTrue("petal_backup.json" in names)
-        assertTrue("shared_prefs/ginlemon.flowerfree_preferences.xml" in names)
-        assertTrue("sl_categories.json" in names)
+        assertTrue("shared_prefs/ginlemon.flowerfree_preferences.xml" in entries)
+        val payload = Json.decodeFromString<PetalBackupPayload>(entries.getValue("petal_backup.json"))
+        assertEquals(state.homeFolders, payload.homeFolders)
+        assertEquals(state.appLabelOverrides, payload.appLabelOverrides)
+        assertEquals(state.appIconOverrides, payload.appIconOverrides)
+        assertEquals(state.categoryOverrides, payload.categoryOverrides)
+        assertEquals(
+            mapOf("phone" to listOf("com.whatsapp"), "custom" to listOf("com.example")),
+            Json.decodeFromString<Map<String, List<String>>>(entries.getValue("sl_categories.json"))
+        )
+    }
+
+    @Test
+    fun petalBackupJsonDefaultsNewFieldsAndRoundTripsThem() {
+        val legacy = Json.decodeFromString<PetalBackupPayload>(
+            """{"formatVersion":1,"createdAtMs":1,"categoryOverrides":{"com.example":"custom"}}"""
+        )
+        assertEquals(mapOf("com.example" to "custom"), legacy.categoryOverrides)
+        assertTrue(legacy.homeFolders.isEmpty())
+        assertTrue(legacy.appLabelOverrides.isEmpty())
+        assertTrue(legacy.appIconOverrides.isEmpty())
+
+        val payload = legacy.copy(
+            homeFolders = listOf(HomeFolderItem("home-1", "Tools", listOf("com.example"))),
+            appLabelOverrides = mapOf("com.example" to "My App"),
+            appIconOverrides = mapOf("com.example" to CustomIconOverride("star", 0xFF123456L))
+        )
+        assertEquals(payload, Json.decodeFromString<PetalBackupPayload>(Json.encodeToString(payload)))
+    }
+
+    @Test
+    fun smartLauncherSqliteReadsDedicatedFoldersAndChildApps() {
+        val result = LauncherBackupManager.extractSmartLauncherSqliteData(
+            tables = mapOf(
+                "Drawer_Folders" to listOf(
+                    mapOf("_ID" to "12", "TITLE" to "Social", "CAT" to "0", "COLOR" to "#336699")
+                ),
+                "folder_items" to listOf(
+                    mapOf("id" to "30", "label" to "Chat", "folder_id" to "12", "component" to "com.chat/.Main"),
+                    mapOf("folder_id" to "12", "package" to "com.chat"),
+                    mapOf("folder_id" to "12", "package" to "com.not.installed")
+                )
+            ),
+            installedPackages = setOf("com.chat")
+        )
+        val folder = result.drawerFolders.single()
+        assertEquals("Social", folder.name)
+        assertEquals(AppCategory.COMMUNICATION.id, folder.categoryId)
+        assertEquals(listOf("com.chat"), folder.packageNames)
+        assertEquals(0xFF336699L, folder.customColor)
+        assertEquals(mapOf("com.chat" to AppCategory.COMMUNICATION.id), result.categoryOverrides)
+        assertTrue(result.homeFolders.isEmpty())
+    }
+
+    @Test
+    fun smartLauncherSqliteSeparatesUnifiedDrawerHomeAndDockFolders() {
+        val result = LauncherBackupManager.extractSmartLauncherSqliteData(
+            tables = mapOf(
+                "favorites" to listOf(
+                    mapOf("package" to "com.video", "parent_id" to "1", "app_category" to "media"),
+                    mapOf("id" to "1", "label" to "Watch", "item_type" to "2"),
+                    mapOf("id" to "2", "title" to "At Home", "is_folder" to "1", "page" to "Home"),
+                    mapOf("package" to "com.calendar", "container" to "2", "page" to "Home", "cat" to "settings"),
+                    mapOf("id" to "3", "name" to "Pinned", "type" to "user_folder", "container" to "Dock"),
+                    mapOf("package" to "com.notes", "container" to "3"),
+                    mapOf("package" to "com.phone", "container" to "Dock")
+                )
+            ),
+            installedPackages = emptySet()
+        )
+        val drawerFolder = result.drawerFolders.single()
+        assertEquals("Watch", drawerFolder.name)
+        assertEquals(AppCategory.MEDIA.id, drawerFolder.categoryId)
+        assertEquals(listOf("com.video"), drawerFolder.packageNames)
+        assertEquals(
+            mapOf("At Home" to listOf("com.calendar"), "Pinned" to listOf("com.notes")),
+            result.homeFolders.associate { it.name to it.packageNames }
+        )
+        assertEquals(listOf("com.phone"), result.dockPackages)
+        assertEquals(mapOf("com.video" to "media", "com.calendar" to "settings"), result.categoryOverrides)
+    }
+
+    @Test
+    fun smartLauncherSqliteMergesInlineCsvAndJsonFolderPackages() {
+        val result = LauncherBackupManager.extractSmartLauncherSqliteData(
+            tables = mapOf(
+                "folders" to listOf(
+                    mapOf("id" to "1", "name" to "Mail", "category" to "phone", "packages" to "com.mail, com.shared"),
+                    mapOf(
+                        "id" to "2", "name" to "mail", "category" to "phone",
+                        "items" to """["com.shared", {"component":"com.work/.Inbox"}, "com.not.installed"]"""
+                    )
+                )
+            ),
+            installedPackages = setOf("com.mail", "com.shared", "com.work")
+        )
+        val packages = listOf("com.mail", "com.shared", "com.work")
+        assertEquals(packages, result.drawerFolders.single().packageNames)
+        assertEquals(packages.associateWith { AppCategory.COMMUNICATION.id }, result.categoryOverrides)
     }
 
     @Test

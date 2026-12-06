@@ -8,8 +8,10 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.uzukip.launcher.model.AppCategory
+import dev.uzukip.launcher.model.CustomIconOverride
 import dev.uzukip.launcher.model.DockPage
 import dev.uzukip.launcher.model.DrawerFolder
+import dev.uzukip.launcher.model.HomeFolderItem
 import dev.uzukip.launcher.model.HomeShortcutItem
 import dev.uzukip.launcher.model.HomeWidgetItem
 import dev.uzukip.launcher.model.LauncherSettings
@@ -28,9 +30,12 @@ data class PersistedLauncherState(
     val dockPages: List<DockPage> = listOf(DockPage(), DockPage()),
     val homeWidgets: List<HomeWidgetItem> = emptyList(),
     val homeShortcuts: List<HomeShortcutItem> = emptyList(),
+    val homeFolders: List<HomeFolderItem> = emptyList(),
     val drawerFolders: List<DrawerFolder> = emptyList(),
     val customCategoryOrder: Map<String, List<String>> = emptyMap(),
-    val categoryOverrides: Map<String, AppCategory> = emptyMap(),
+    val categoryOverrides: Map<String, String> = emptyMap(),
+    val appLabelOverrides: Map<String, String> = emptyMap(),
+    val appIconOverrides: Map<String, CustomIconOverride> = emptyMap(),
     val hiddenPackages: Set<String> = emptySet(),
     val vaultKeySalt: String = "",
     val vaultKeyHash: String = "",
@@ -52,9 +57,12 @@ class LauncherPreferencesRepository(private val context: Context) {
         val DOCK_PAGES = stringPreferencesKey("dock_pages_json")
         val HOME_WIDGETS = stringPreferencesKey("home_widgets_json")
         val HOME_SHORTCUTS = stringPreferencesKey("home_shortcuts_json")
+        val HOME_FOLDERS = stringPreferencesKey("home_folders_json")
         val DRAWER_FOLDERS = stringPreferencesKey("drawer_folders_json")
         val CUSTOM_CATEGORY_ORDER = stringPreferencesKey("custom_category_order_json")
         val CATEGORY_OVERRIDES = stringPreferencesKey("category_overrides_json")
+        val APP_LABEL_OVERRIDES = stringPreferencesKey("app_label_overrides_json")
+        val APP_ICON_OVERRIDES = stringPreferencesKey("app_icon_overrides_json")
         val HIDDEN_PACKAGES = stringSetPreferencesKey("hidden_packages")
         val VAULT_SALT = stringPreferencesKey("vault_key_salt")
         val VAULT_HASH = stringPreferencesKey("vault_key_hash")
@@ -78,6 +86,10 @@ class LauncherPreferencesRepository(private val context: Context) {
             runCatching { json.decodeFromString<List<HomeShortcutItem>>(raw) }.getOrNull()
         }?.map { it.clamped() } ?: emptyList()
 
+        val homeFolders = prefs[Keys.HOME_FOLDERS]?.let { raw ->
+            runCatching { json.decodeFromString<List<HomeFolderItem>>(raw) }.getOrNull()
+        }?.map { it.clamped() } ?: emptyList()
+
         val drawerFolders = prefs[Keys.DRAWER_FOLDERS]?.let { raw ->
             runCatching { json.decodeFromString<List<DrawerFolder>>(raw) }.getOrNull()
         } ?: emptyList()
@@ -86,21 +98,29 @@ class LauncherPreferencesRepository(private val context: Context) {
             runCatching { json.decodeFromString<Map<String, List<String>>>(raw) }.getOrNull()
         } ?: emptyMap()
 
-        val rawOverrides = prefs[Keys.CATEGORY_OVERRIDES]?.let { raw ->
+        val overrides = prefs[Keys.CATEGORY_OVERRIDES]?.let { raw ->
             runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrNull()
         } ?: emptyMap()
-        val overrides = rawOverrides.mapNotNull { (pkg, catId) ->
-            AppCategory.fromId(catId)?.let { pkg to it }
-        }.toMap()
+
+        val appLabelOverrides = prefs[Keys.APP_LABEL_OVERRIDES]?.let { raw ->
+            runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrNull()
+        } ?: emptyMap()
+
+        val appIconOverrides = prefs[Keys.APP_ICON_OVERRIDES]?.let { raw ->
+            runCatching { json.decodeFromString<Map<String, CustomIconOverride>>(raw) }.getOrNull()
+        } ?: emptyMap()
 
         PersistedLauncherState(
             settings = settings,
             dockPages = dockPages,
             homeWidgets = homeWidgets,
             homeShortcuts = homeShortcuts,
+            homeFolders = homeFolders,
             drawerFolders = drawerFolders,
             customCategoryOrder = customCategoryOrder,
             categoryOverrides = overrides,
+            appLabelOverrides = appLabelOverrides,
+            appIconOverrides = appIconOverrides,
             hiddenPackages = prefs[Keys.HIDDEN_PACKAGES] ?: emptySet(),
             vaultKeySalt = prefs[Keys.VAULT_SALT] ?: "",
             vaultKeyHash = prefs[Keys.VAULT_HASH] ?: "",
@@ -138,6 +158,12 @@ class LauncherPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun saveHomeFolders(folders: List<HomeFolderItem>) {
+        context.launcherDataStore.edit { prefs ->
+            prefs[Keys.HOME_FOLDERS] = json.encodeToString(folders.map { it.clamped() })
+        }
+    }
+
     suspend fun saveDrawerFolders(folders: List<DrawerFolder>) {
         context.launcherDataStore.edit { prefs ->
             prefs[Keys.DRAWER_FOLDERS] = json.encodeToString(folders)
@@ -151,16 +177,58 @@ class LauncherPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setCategoryOverride(packageName: String, category: AppCategory?) {
+        setCategoryOverrideId(packageName, category?.id)
+    }
+
+    suspend fun setCategoryOverrideId(packageName: String, categoryId: String?) {
         context.launcherDataStore.edit { prefs ->
             val current = prefs[Keys.CATEGORY_OVERRIDES]?.let { raw ->
                 runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrNull()
             }?.toMutableMap() ?: mutableMapOf()
-            if (category == null) {
+            if (categoryId.isNullOrBlank()) {
                 current.remove(packageName)
             } else {
-                current[packageName] = category.id
+                current[packageName] = categoryId
             }
             prefs[Keys.CATEGORY_OVERRIDES] = json.encodeToString(current)
+        }
+    }
+
+    suspend fun removeCategoryOverridesFor(categoryId: String) {
+        context.launcherDataStore.edit { prefs ->
+            val current = prefs[Keys.CATEGORY_OVERRIDES]?.let { raw ->
+                runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrNull()
+            }?.filterValues { it != categoryId } ?: emptyMap()
+            prefs[Keys.CATEGORY_OVERRIDES] = json.encodeToString(current)
+        }
+    }
+
+    suspend fun setAppLabelOverride(packageName: String, customLabel: String?) {
+        context.launcherDataStore.edit { prefs ->
+            val current = prefs[Keys.APP_LABEL_OVERRIDES]?.let { raw ->
+                runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrNull()
+            }?.toMutableMap() ?: mutableMapOf()
+            val cleaned = customLabel?.trim()
+            if (cleaned.isNullOrEmpty()) {
+                current.remove(packageName)
+            } else {
+                current[packageName] = cleaned
+            }
+            prefs[Keys.APP_LABEL_OVERRIDES] = json.encodeToString(current)
+        }
+    }
+
+    suspend fun setAppIconOverride(packageName: String, override: CustomIconOverride?) {
+        context.launcherDataStore.edit { prefs ->
+            val current = prefs[Keys.APP_ICON_OVERRIDES]?.let { raw ->
+                runCatching { json.decodeFromString<Map<String, CustomIconOverride>>(raw) }.getOrNull()
+            }?.toMutableMap() ?: mutableMapOf()
+            if (override == null) {
+                current.remove(packageName)
+            } else {
+                current[packageName] = override
+            }
+            prefs[Keys.APP_ICON_OVERRIDES] = json.encodeToString(current)
         }
     }
 
@@ -200,9 +268,12 @@ class LauncherPreferencesRepository(private val context: Context) {
                 prefs[Keys.DOCK_SEEDED] = "true"
             }
             prefs[Keys.HOME_SHORTCUTS] = json.encodeToString(payload.homeShortcuts.map { it.clamped() })
+            prefs[Keys.HOME_FOLDERS] = json.encodeToString(payload.homeFolders.map { it.clamped() })
             prefs[Keys.DRAWER_FOLDERS] = json.encodeToString(payload.drawerFolders)
             prefs[Keys.CUSTOM_CATEGORY_ORDER] = json.encodeToString(payload.customCategoryOrder)
             prefs[Keys.CATEGORY_OVERRIDES] = json.encodeToString(payload.categoryOverrides)
+            prefs[Keys.APP_LABEL_OVERRIDES] = json.encodeToString(payload.appLabelOverrides)
+            prefs[Keys.APP_ICON_OVERRIDES] = json.encodeToString(payload.appIconOverrides)
             prefs[Keys.HIDDEN_PACKAGES] = payload.hiddenPackages.toSet()
         }
     }

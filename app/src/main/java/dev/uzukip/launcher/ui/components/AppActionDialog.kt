@@ -8,10 +8,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,9 +35,11 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.AddToHomeScreen
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.OpenWith
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Visibility
@@ -49,10 +54,13 @@ import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -67,8 +75,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -81,9 +91,12 @@ import dev.uzukip.launcher.data.AppRepository
 import dev.uzukip.launcher.data.AppShortcutItem
 import dev.uzukip.launcher.model.AppCategory
 import dev.uzukip.launcher.model.AppInfo
+import dev.uzukip.launcher.model.CustomIconOverride
 import dev.uzukip.launcher.model.LauncherSettings
 import dev.uzukip.launcher.platform.NotificationBadgeStore
 import dev.uzukip.launcher.ui.icons.AdaptiveAppIcon
+import dev.uzukip.launcher.ui.icons.LauncherIconGlyphs
+import dev.uzukip.launcher.ui.theme.GlassColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -102,6 +115,9 @@ fun AppActionDialog(
     isHidden: Boolean = false,
     dockSlot: Pair<Int, Int>? = null,
     onMoveCategory: ((AppCategory) -> Unit)? = null,
+    onMoveCategoryId: ((String) -> Unit)? = null,
+    onRenameApp: ((String?) -> Unit)? = null,
+    onEditAppIcon: ((CustomIconOverride?) -> Unit)? = null,
     onAddToFolder: (() -> Unit)? = null,
     onRemoveFromFolder: (() -> Unit)? = null,
     onMoveIcon: (() -> Unit)? = null,
@@ -115,8 +131,12 @@ fun AppActionDialog(
 ) {
     val scheme = MaterialTheme.colorScheme
     var pickingCategory by remember(app.componentKey) { mutableStateOf(false) }
+    var renamingApp by remember(app.componentKey) { mutableStateOf(false) }
+    var editingIcon by remember(app.componentKey) { mutableStateOf(false) }
     var shortcuts by remember(app.componentKey) { mutableStateOf<List<AppShortcutItem>>(emptyList()) }
     var showAllShortcuts by remember(app.componentKey) { mutableStateOf(false) }
+    val allCategories = settings.allDrawerCategories
+    val currentCategoryLabel = allCategories.firstOrNull { it.id == app.categoryId }?.label ?: app.category.label
 
     LaunchedEffect(app.componentKey) {
         shortcuts = appRepository.loadShortcutsForApp(app)
@@ -172,7 +192,7 @@ fun AppActionDialog(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (isHidden) "Hidden app" else app.category.label,
+                                    text = if (isHidden) "Hidden app" else currentCategoryLabel,
                                     color = scheme.onSurfaceVariant,
                                     style = MaterialTheme.typography.bodySmall
                                 )
@@ -335,7 +355,7 @@ fun AppActionDialog(
                         Spacer(Modifier.height(4.dp))
 
                         // Category row (omitted for hidden apps)
-                        if (!isHidden && onMoveCategory != null) {
+                        if (!isHidden && (onMoveCategory != null || onMoveCategoryId != null)) {
                             AppPopupMenuRow(
                                 icon = Icons.AutoMirrored.Outlined.DriveFileMove,
                                 label = "Category",
@@ -345,7 +365,7 @@ fun AppActionDialog(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
-                                            text = app.category.label,
+                                            text = currentCategoryLabel,
                                             style = MaterialTheme.typography.labelMedium,
                                             color = scheme.onSurfaceVariant
                                         )
@@ -358,6 +378,22 @@ fun AppActionDialog(
                                     }
                                 },
                                 onClick = { pickingCategory = true }
+                            )
+                        }
+
+                        if (onRenameApp != null) {
+                            AppPopupMenuRow(
+                                icon = Icons.Outlined.Edit,
+                                label = "Rename",
+                                onClick = { renamingApp = true }
+                            )
+                        }
+
+                        if (onEditAppIcon != null) {
+                            AppPopupMenuRow(
+                                icon = Icons.Outlined.Palette,
+                                label = "Edit icon",
+                                onClick = { editingIcon = true }
                             )
                         }
 
@@ -550,10 +586,10 @@ fun AppActionDialog(
                             modifier = Modifier.padding(horizontal = 16.dp)
                         )
                         Spacer(Modifier.height(4.dp))
-                        AppCategory.entries.forEach { category ->
-                            val selected = category == app.category
+                        allCategories.forEach { category ->
+                            val selected = category.id == app.categoryId
                             AppPopupMenuRow(
-                                icon = category.dialogIcon,
+                                icon = LauncherIconGlyphs.resolve(category.iconKey),
                                 label = category.label,
                                 highlighted = selected,
                                 trailing = if (selected) {
@@ -570,7 +606,11 @@ fun AppActionDialog(
                                 },
                                 onClick = {
                                     onDismiss()
-                                    onMoveCategory?.invoke(category)
+                                    if (onMoveCategoryId != null) {
+                                        onMoveCategoryId(category.id)
+                                    } else {
+                                        AppCategory.fromId(category.id)?.let { onMoveCategory?.invoke(it) }
+                                    }
                                 }
                             )
                         }
@@ -579,6 +619,200 @@ fun AppActionDialog(
             }
         }
     }
+
+    if (renamingApp && onRenameApp != null) {
+        AppRenameDialog(
+            currentLabel = app.label,
+            defaultLabel = app.defaultLabel,
+            onDismiss = { renamingApp = false },
+            onSave = { newLabel ->
+                renamingApp = false
+                onDismiss()
+                onRenameApp(newLabel)
+            }
+        )
+    }
+
+    if (editingIcon && onEditAppIcon != null) {
+        AppIconOverrideDialog(
+            appLabel = app.label,
+            currentOverride = app.customIcon,
+            onDismiss = { editingIcon = false },
+            onSave = { override ->
+                editingIcon = false
+                onDismiss()
+                onEditAppIcon(override)
+            }
+        )
+    }
+}
+
+@Composable
+private fun AppRenameDialog(
+    currentLabel: String,
+    defaultLabel: String,
+    onDismiss: () -> Unit,
+    onSave: (String?) -> Unit
+) {
+    var name by remember(currentLabel) { mutableStateOf(currentLabel) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Rename app") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    singleLine = true,
+                    label = { Text("App label") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (currentLabel != defaultLabel) {
+                    TextButton(
+                        onClick = { onSave(null) },
+                        contentPadding = PaddingValues(horizontal = 4.dp)
+                    ) {
+                        Text("Restore default ($defaultLabel)")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val trimmed = name.trim()
+                    onSave(if (trimmed.isEmpty() || trimmed == defaultLabel) null else trimmed)
+                }
+            ) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AppIconOverrideDialog(
+    appLabel: String,
+    currentOverride: CustomIconOverride?,
+    onDismiss: () -> Unit,
+    onSave: (CustomIconOverride?) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    var selectedGlyph by remember(currentOverride) { mutableStateOf(currentOverride?.glyphKey ?: "star") }
+    var selectedColor by remember(currentOverride) { mutableStateOf(currentOverride?.backgroundColor ?: 0xFF3B82F6L) }
+    val colorOptions = remember {
+        listOf(
+            0xFF3B82F6L, 0xFF5B6CE1L, 0xFF8B5CF6L, 0xFF2E7D6FL,
+            0xFFD96B43L, 0xFFB4536CL, 0xFFEAB308L, 0xFF1C2338L,
+            0xFFF2F4F8L
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit icon") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    val bg = Color(selectedColor.toInt())
+                    val fg = if (bg.luminance() > 0.55f) Color(0xFF121622) else Color.White
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(bg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = LauncherIconGlyphs.resolve(selectedGlyph),
+                            contentDescription = null,
+                            tint = fg,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                    Text(
+                        text = appLabel,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Text("Color", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    colorOptions.forEach { argb ->
+                        val isSelected = selectedColor == argb
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(Color(argb.toInt()))
+                                .then(
+                                    if (isSelected) Modifier.border(2.5.dp, scheme.primary, CircleShape)
+                                    else Modifier.border(1.dp, scheme.outlineVariant, CircleShape)
+                                )
+                                .clickable(role = Role.Button) { selectedColor = argb }
+                        )
+                    }
+                }
+
+                Text("Icon", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    LauncherIconGlyphs.all.forEach { glyph ->
+                        val isSelected = selectedGlyph == glyph.key
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (isSelected) scheme.primaryContainer else scheme.surfaceContainerHighest
+                                )
+                                .clickable(role = Role.Button) { selectedGlyph = glyph.key },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = glyph.icon,
+                                contentDescription = glyph.label,
+                                tint = if (isSelected) scheme.onPrimaryContainer else scheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(CustomIconOverride(glyphKey = selectedGlyph, backgroundColor = selectedColor)) }
+            ) { Text("Apply") }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (currentOverride != null) {
+                    TextButton(onClick = { onSave(null) }) { Text("Restore") }
+                }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        }
+    )
 }
 
 @Composable

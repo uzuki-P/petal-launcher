@@ -10,7 +10,9 @@ import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -21,8 +23,11 @@ import androidx.compose.ui.unit.dp
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamicColorScheme
 import dev.uzukip.launcher.model.ColorSource
+import dev.uzukip.launcher.model.CustomThemeColors
 import dev.uzukip.launcher.model.LauncherSettings
 import dev.uzukip.launcher.model.SurfaceStyle
+
+val LocalCustomThemeColors = staticCompositionLocalOf { CustomThemeColors() }
 
 object GlassColors {
     val SurfaceDark = Color(0xFF121622)
@@ -80,7 +85,7 @@ fun PetalLauncherTheme(
     } else {
         generatedScheme
     }
-    val scheme = if (useAmoled) {
+    val amoledScheme = if (useAmoled) {
         baseScheme.copy(
             background = Color.Black,
             surface = Color.Black,
@@ -91,12 +96,33 @@ fun PetalLauncherTheme(
     } else {
         baseScheme
     }
+    val custom = settings.customThemeColors
+    val scheme = if (custom.enabled) {
+        val accent = custom.accentArgb?.let { Color(it.toInt()) }
+        val panel = custom.panelArgb?.let { Color(it.toInt()) }
+        val stroke = custom.strokeArgb?.let { Color(it.toInt()) }
+        val text = custom.textArgb?.let { Color(it.toInt()) }
+        amoledScheme.copy(
+            primary = accent ?: amoledScheme.primary,
+            surfaceContainerLow = panel ?: amoledScheme.surfaceContainerLow,
+            surfaceContainer = panel ?: amoledScheme.surfaceContainer,
+            surfaceContainerHigh = panel ?: amoledScheme.surfaceContainerHigh,
+            outline = stroke ?: amoledScheme.outline,
+            outlineVariant = stroke?.copy(alpha = 0.65f) ?: amoledScheme.outlineVariant,
+            onSurface = text ?: amoledScheme.onSurface,
+            onBackground = text ?: amoledScheme.onBackground
+        )
+    } else {
+        amoledScheme
+    }
     // Keep one MaterialExpressiveTheme root so settings changes preserve state without flashes.
-    MaterialExpressiveTheme(
-        colorScheme = scheme,
-        motionScheme = MotionScheme.expressive(),
-        content = content
-    )
+    CompositionLocalProvider(LocalCustomThemeColors provides custom) {
+        MaterialExpressiveTheme(
+            colorScheme = scheme,
+            motionScheme = MotionScheme.expressive(),
+            content = content
+        )
+    }
 }
 
 @Composable
@@ -106,30 +132,46 @@ fun Modifier.launcherSurface(
     glassAlpha: Float = 0.68f,
     tint: Color = GlassColors.SurfaceDark,
     useCustomTint: Boolean = false
-): Modifier = when (style) {
-    SurfaceStyle.GLASS -> liquidGlassSurface(shape = shape, alpha = glassAlpha, tint = tint)
-    SurfaceStyle.FLAT -> this
-        .clip(shape)
-        .background(
-            (if (useCustomTint) tint else Color(0xFF151821)).copy(alpha = glassAlpha.coerceIn(0.15f, 0.98f)),
-            shape
+): Modifier {
+    val custom = LocalCustomThemeColors.current
+    val effectiveTint = when {
+        useCustomTint -> tint
+        custom.enabled && custom.panelArgb != null -> Color(custom.panelArgb.toInt())
+        else -> tint
+    }
+    val effectiveUseTint = useCustomTint || (custom.enabled && custom.panelArgb != null)
+    val customStroke = if (custom.enabled && custom.strokeArgb != null) Color(custom.strokeArgb.toInt()) else null
+    return when (style) {
+        SurfaceStyle.GLASS -> liquidGlassSurface(
+            shape = shape,
+            alpha = glassAlpha,
+            tint = effectiveTint,
+            strokeColor = customStroke
         )
-        .border(1.dp, Color.White.copy(alpha = 0.08f), shape)
-    SurfaceStyle.MATERIAL_EXPRESSIVE -> this
-        .clip(shape)
-        .background(
-            (if (useCustomTint) tint else MaterialTheme.colorScheme.surfaceContainerHigh)
-                .copy(alpha = if (useCustomTint) glassAlpha.coerceIn(0.15f, 0.98f) else 1f),
-            shape
-        )
-        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), shape)
+        SurfaceStyle.FLAT -> this
+            .clip(shape)
+            .background(
+                (if (effectiveUseTint) effectiveTint else Color(0xFF151821)).copy(alpha = glassAlpha.coerceIn(0.15f, 0.98f)),
+                shape
+            )
+            .border(1.dp, customStroke?.copy(alpha = 0.65f) ?: Color.White.copy(alpha = 0.08f), shape)
+        SurfaceStyle.MATERIAL_EXPRESSIVE -> this
+            .clip(shape)
+            .background(
+                (if (effectiveUseTint) effectiveTint else MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .copy(alpha = if (effectiveUseTint) glassAlpha.coerceIn(0.15f, 0.98f) else 1f),
+                shape
+            )
+            .border(1.dp, customStroke?.copy(alpha = 0.7f) ?: MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), shape)
+    }
 }
 
 fun Modifier.liquidGlassSurface(
     shape: Shape = RoundedCornerShape(28.dp),
     alpha: Float = 0.68f,
     borderWidth: Dp = 1.dp,
-    tint: Color = GlassColors.SurfaceDark
+    tint: Color = GlassColors.SurfaceDark,
+    strokeColor: Color? = null
 ): Modifier = this
     .clip(shape)
     .background(
@@ -144,11 +186,15 @@ fun Modifier.liquidGlassSurface(
     .border(
         width = borderWidth,
         brush = Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.28f),
-                Color.White.copy(alpha = 0.08f),
-                Color.White.copy(alpha = 0.16f)
-            )
+            colors = if (strokeColor != null) {
+                listOf(strokeColor.copy(alpha = 0.85f), strokeColor.copy(alpha = 0.35f), strokeColor.copy(alpha = 0.65f))
+            } else {
+                listOf(
+                    Color.White.copy(alpha = 0.28f),
+                    Color.White.copy(alpha = 0.08f),
+                    Color.White.copy(alpha = 0.16f)
+                )
+            }
         ),
         shape = shape
     )
