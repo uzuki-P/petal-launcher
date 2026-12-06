@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -86,6 +87,7 @@ import dev.uzukip.launcher.model.SettingsRoute
 import dev.uzukip.launcher.platform.NotificationBadgeStore
 import dev.uzukip.launcher.ui.LauncherUiState
 import dev.uzukip.launcher.ui.components.AppActionDialog
+import dev.uzukip.launcher.ui.components.verticalScrollEdgeShadows
 import dev.uzukip.launcher.ui.drawer.AddAppsToFolderDialog
 import dev.uzukip.launcher.ui.drawer.DrawerDragMath
 import dev.uzukip.launcher.ui.drawer.FolderActionsDialog
@@ -518,7 +520,12 @@ fun HomeScreen(
                 Triple("Launcher Settings", Icons.Rounded.Tune, onOpenSettings),
                 Triple("Default Launcher", Icons.Rounded.Home, onOpenDefaultLauncherSettings)
             )
-            LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
+            val menuListState = rememberLazyListState()
+            LazyColumn(
+                state = menuListState,
+                contentPadding = PaddingValues(vertical = 8.dp),
+                modifier = Modifier.verticalScrollEdgeShadows(menuListState)
+            ) {
                 items(actions) { (label, icon, action) ->
                     ListItem(
                         headlineContent = { Text(label) },
@@ -892,7 +899,14 @@ private fun DockAppPicker(
                 TextButton(onClick = { onAssign(null) }) { Text("Clear slot") }
             }
         }
-        LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
+        val dockPickerListState = rememberLazyListState()
+        LazyColumn(
+            state = dockPickerListState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScrollEdgeShadows(dockPickerListState)
+        ) {
             if (apps.isEmpty()) {
                 item {
                     Text(

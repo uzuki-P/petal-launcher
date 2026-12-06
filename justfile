@@ -1,6 +1,6 @@
 app_id := "petal-launcher"
 app_name := "Petal Launcher"
-app_version := "0.8.3"
+app_version := "0.8.4"
 android_release_task := ":app:assembleRelease"
 apk_output := "app/build/outputs/apk/release/app-release.apk"
 

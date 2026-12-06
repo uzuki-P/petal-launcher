@@ -41,12 +41,6 @@ internal object SettingsSearch {
             keywords = listOf("glass", "flat", "material expressive", "surface style")
         ),
         SettingsSearchEntry(
-            title = "Home Transition Animation",
-            sectionTitle = "Global appearance",
-            route = SettingsRoute.APPEARANCE,
-            keywords = listOf("drawer transition", "fade", "zoom", "blur", "animation")
-        ),
-        SettingsSearchEntry(
             title = "Custom Theme Color Editor",
             sectionTitle = "Global appearance",
             route = SettingsRoute.APPEARANCE,

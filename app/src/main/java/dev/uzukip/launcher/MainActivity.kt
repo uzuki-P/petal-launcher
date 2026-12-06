@@ -15,16 +15,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -48,7 +44,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -66,7 +61,6 @@ import androidx.lifecycle.lifecycleScope
 import dev.uzukip.launcher.data.LauncherPreferencesRepository
 import dev.uzukip.launcher.diagnostics.CrashLogStore
 import dev.uzukip.launcher.model.AppInfo
-import dev.uzukip.launcher.model.DrawerTransitionStyle
 import dev.uzukip.launcher.model.HomeWidgetItem
 import dev.uzukip.launcher.model.LauncherOverlay
 import dev.uzukip.launcher.model.StatusBarIconStyle
@@ -429,7 +423,6 @@ class MainActivity : FragmentActivity() {
             }
         }
 
-        val transitionStyle = uiState.settings.drawerTransitionStyle
         val coroutineScope = rememberCoroutineScope()
         val density = LocalDensity.current
         val minTravelPx = with(density) { DrawerDragMath.MIN_TRAVEL_DP.dp.toPx() }
@@ -447,31 +440,23 @@ class MainActivity : FragmentActivity() {
         var isDraggingDrawer by remember { mutableStateOf(false) }
         var pendingReleaseVelocity by remember { mutableFloatStateOf(0f) }
 
-        LaunchedEffect(activeOverlay, transitionStyle) {
+        LaunchedEffect(activeOverlay) {
             if (activeOverlay == LauncherOverlay.DRAWER) {
                 if (!isDraggingDrawer) {
                     val releaseVelocity = pendingReleaseVelocity
                     pendingReleaseVelocity = 0f
-                    if (transitionStyle == DrawerTransitionStyle.NONE && drawerProgress.value <= 0.001f) {
-                        drawerProgress.snapTo(1f)
-                    } else {
-                        val initialVelocity = (-releaseVelocity / travelPx).coerceIn(0f, 8f)
-                        drawerProgress.animateTo(
-                            targetValue = 1f,
-                            animationSpec = spring(stiffness = 620f, dampingRatio = 0.92f),
-                            initialVelocity = initialVelocity
-                        )
-                    }
-                }
-            } else if (!isDraggingDrawer && drawerProgress.value > 0f) {
-                if (transitionStyle == DrawerTransitionStyle.NONE) {
-                    drawerProgress.snapTo(0f)
-                } else {
+                    val initialVelocity = (-releaseVelocity / travelPx).coerceIn(0f, 8f)
                     drawerProgress.animateTo(
-                        targetValue = 0f,
-                        animationSpec = tween(durationMillis = 150)
+                        targetValue = 1f,
+                        animationSpec = spring(stiffness = 620f, dampingRatio = 0.92f),
+                        initialVelocity = initialVelocity
                     )
                 }
+            } else if (!isDraggingDrawer && drawerProgress.value > 0f) {
+                drawerProgress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = 150)
+                )
             }
         }
 
@@ -480,34 +465,15 @@ class MainActivity : FragmentActivity() {
             activeOverlay == LauncherOverlay.HIDDEN_VAULT
         val otherOverlayHomeAlpha by animateFloatAsState(
             targetValue = if (otherOverlayActive) 0f else 1f,
-            animationSpec = tween(durationMillis = if (transitionStyle == DrawerTransitionStyle.NONE) 0 else 140),
+            animationSpec = tween(durationMillis = 140),
             label = "otherOverlayHomeAlpha"
         )
-        val drawerHomeAlpha = when (transitionStyle) {
-            DrawerTransitionStyle.BLUR -> 1f - 0.55f * p
-            else -> 1f - p
-        }
-        val homeAlpha = (otherOverlayHomeAlpha * drawerHomeAlpha).coerceIn(0f, 1f)
-        val homeScale = if (transitionStyle == DrawerTransitionStyle.ZOOM) 1f - 0.06f * p else 1f
-        val homeTranslationY = if (transitionStyle == DrawerTransitionStyle.FADE) {
-            -p * with(density) { 28.dp.toPx() }
-        } else {
-            0f
-        }
-        val homeBlur = if (transitionStyle == DrawerTransitionStyle.BLUR) (16f * p).dp else 0.dp
+        val homeAlpha = (otherOverlayHomeAlpha * (1f - p)).coerceIn(0f, 1f)
+        val homeTranslationY = -p * with(density) { 28.dp.toPx() }
         val homeModifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                scaleX = homeScale
-                scaleY = homeScale
                 translationY = homeTranslationY
-            }
-            .let { mod ->
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && homeBlur > 0.dp) {
-                    mod.blur(homeBlur)
-                } else {
-                    mod
-                }
             }
             .alpha(homeAlpha)
 
@@ -603,18 +569,7 @@ class MainActivity : FragmentActivity() {
 
             val showDrawerLayer = activeOverlay == LauncherOverlay.DRAWER || p > 0.001f
             if (showDrawerLayer) {
-                val drawerContentAlpha = p
-                val drawerContentTranslationY = when {
-                    transitionStyle == DrawerTransitionStyle.NONE && !isDraggingDrawer -> 0f
-                    transitionStyle == DrawerTransitionStyle.ZOOM -> (1f - p) * with(density) { 48.dp.toPx() }
-                    transitionStyle == DrawerTransitionStyle.BLUR -> (1f - p) * with(density) { 56.dp.toPx() }
-                    else -> (1f - p) * with(density) { 96.dp.toPx() }
-                }
-                val drawerScale = if (transitionStyle == DrawerTransitionStyle.ZOOM) {
-                    0.92f + 0.08f * p
-                } else {
-                    1f
-                }
+                val drawerContentTranslationY = (1f - p) * with(density) { 96.dp.toPx() }
                 val drawerContainerModifier = Modifier
                     .fillMaxSize()
                     .zIndex(1f)
@@ -682,9 +637,8 @@ class MainActivity : FragmentActivity() {
                         onOpenSettings = viewModel::openSettings,
                         onHapticFeedback = triggerHaptic,
                         scrimAlphaMultiplier = p,
-                        contentAlpha = drawerContentAlpha,
+                        contentAlpha = p,
                         contentTranslationY = drawerContentTranslationY,
-                        contentScale = drawerScale,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -818,36 +772,17 @@ class MainActivity : FragmentActivity() {
 @Composable
 private fun LauncherLayer(
     visible: Boolean,
-    transitionStyle: DrawerTransitionStyle = DrawerTransitionStyle.FADE,
     content: @Composable () -> Unit
 ) {
-    val enter = when (transitionStyle) {
-        DrawerTransitionStyle.NONE -> EnterTransition.None
-        DrawerTransitionStyle.ZOOM -> fadeIn(tween(140)) + scaleIn(
-            initialScale = 0.92f,
-            animationSpec = spring(stiffness = 750f, dampingRatio = 0.9f)
-        )
-        DrawerTransitionStyle.BLUR -> fadeIn(tween(160))
-        DrawerTransitionStyle.FADE -> fadeIn(tween(140)) + slideInVertically(
-            animationSpec = spring(stiffness = 750f, dampingRatio = 0.92f)
-        ) { it / 12 }
-    }
-    val exit = when (transitionStyle) {
-        DrawerTransitionStyle.NONE -> ExitTransition.None
-        DrawerTransitionStyle.ZOOM -> fadeOut(tween(110)) + scaleOut(
-            targetScale = 0.94f,
-            animationSpec = tween(120)
-        )
-        DrawerTransitionStyle.BLUR -> fadeOut(tween(120))
-        DrawerTransitionStyle.FADE -> fadeOut(tween(110)) + slideOutVertically(
-            animationSpec = tween(130)
-        ) { it / 12 }
-    }
     AnimatedVisibility(
         visible = visible,
         modifier = Modifier.zIndex(if (visible) 1f else 0f),
-        enter = enter,
-        exit = exit
+        enter = fadeIn(tween(140)) + slideInVertically(
+            animationSpec = spring(stiffness = 750f, dampingRatio = 0.92f)
+        ) { it / 12 },
+        exit = fadeOut(tween(110)) + slideOutVertically(
+            animationSpec = tween(130)
+        ) { it / 12 }
     ) {
         Box(
             modifier = Modifier.fillMaxSize().pointerInput(Unit) {

@@ -41,6 +41,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -75,9 +76,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -106,6 +107,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -133,7 +135,6 @@ import dev.uzukip.launcher.model.AppInfo
 import dev.uzukip.launcher.model.CategoryBarPosition
 import dev.uzukip.launcher.model.ColorSource
 import dev.uzukip.launcher.model.CustomThemeColors
-import dev.uzukip.launcher.model.DrawerTransitionStyle
 import dev.uzukip.launcher.model.FolderBackgroundMode
 import dev.uzukip.launcher.model.FolderDialogStyle
 import dev.uzukip.launcher.model.FolderPreviewStyle
@@ -229,7 +230,6 @@ fun SettingsOverlay(
     var iconReturnSection by rememberSaveable { mutableStateOf(SettingsSection.GLOBAL_APPEARANCE) }
     var showChangeKey by remember { mutableStateOf(false) }
     val homeScrollState = rememberScrollState()
-    val homeScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val motion = MaterialTheme.motionScheme
     val towardEnd = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
 
@@ -292,22 +292,13 @@ fun SettingsOverlay(
             }
         }
         Scaffold(
-            modifier = if (isHome) {
-                Modifier.fillMaxSize().nestedScroll(homeScrollBehavior.nestedScrollConnection)
-            } else {
-                Modifier.fillMaxSize()
-            },
+            modifier = Modifier.fillMaxSize(),
             containerColor = MaterialTheme.colorScheme.surface,
             topBar = {
-                if (isHome) {
-                    LargeTopAppBar(
-                        title = { Text(section.title) },
-                        navigationIcon = navigationIcon,
-                        scrollBehavior = homeScrollBehavior
-                    )
-                } else {
-                    TopAppBar(title = { Text(section.title) }, navigationIcon = navigationIcon)
-                }
+                TopAppBar(
+                    title = { Text(section.title) },
+                    navigationIcon = navigationIcon
+                )
             }
         ) { innerPadding ->
             val useVerticalScroll = section != SettingsSection.MANAGE_HIDDEN_APPS
@@ -325,8 +316,11 @@ fun SettingsOverlay(
                             Modifier
                         }
                     )
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(if (isHome) 20.dp else 12.dp)
+                    .padding(
+                        horizontal = if (isHome) 0.dp else 16.dp,
+                        vertical = if (isHome) 4.dp else 10.dp
+                    ),
+                verticalArrangement = Arrangement.spacedBy(if (isHome) 4.dp else 14.dp)
             ) {
                 when (section) {
                     SettingsSection.HOME -> SettingsHome(
@@ -445,35 +439,72 @@ private fun SettingsHome(
     val settings = uiState.settings
     val colors = MaterialTheme.colorScheme
 
-    OutlinedTextField(
-        value = searchQuery,
-        onValueChange = onSearchQueryChange,
-        placeholder = { Text("Search settings") },
-        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-        trailingIcon = if (searchQuery.isNotEmpty()) {
-            {
-                IconButton(onClick = { onSearchQueryChange("") }) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = colors.surfaceContainerHigh,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 46.dp)
+                .padding(start = 14.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                tint = colors.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (searchQuery.isEmpty()) {
+                    Text(
+                        text = "Search settings",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = colors.onSurfaceVariant
+                    )
+                }
+                BasicTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchQueryChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+                    cursorBrush = SolidColor(colors.primary),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            if (searchQuery.isNotEmpty()) {
+                IconButton(
+                    onClick = { onSearchQueryChange("") },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Clear search",
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
-        } else {
-            null
-        },
-        singleLine = true,
-        shape = RoundedCornerShape(28.dp),
-        modifier = Modifier.fillMaxWidth()
-    )
+        }
+    }
 
     if (searchQuery.isNotBlank()) {
         val results = remember(searchQuery) { SettingsSearch.search(searchQuery) }
         if (results.isEmpty()) {
-            SettingsCard("Search Results") {
-                Text(
-                    text = "No settings match \"${searchQuery.trim()}\".",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant
-                )
-            }
+            Text(
+                text = "No settings match \"${searchQuery.trim()}\".",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
+            )
         } else {
             val links = results.map { entry ->
                 val icon = when {
@@ -488,16 +519,10 @@ private fun SettingsHome(
                     entry.route == SettingsRoute.TROUBLESHOOTING -> Icons.Rounded.BugReport
                     else -> Icons.Rounded.Settings
                 }
-                val badgeColor = when (entry.route) {
-                    SettingsRoute.APPEARANCE, SettingsRoute.DRAWER -> colors.primaryContainer
-                    SettingsRoute.GESTURES, SettingsRoute.SECURITY -> colors.secondaryContainer
-                    SettingsRoute.TROUBLESHOOTING -> colors.errorContainer
-                    else -> colors.tertiaryContainer
-                }
                 SettingsLink(
                     title = entry.title,
                     icon = icon,
-                    badgeColor = badgeColor,
+                    badgeColor = colors.surfaceContainerHigh,
                     subtitle = entry.sectionTitle,
                     showChevron = !entry.isWallpaperAction,
                     onClick = {
@@ -529,7 +554,7 @@ private fun SettingsHome(
         SettingsLink(
             title = "Wallpaper",
             icon = Icons.Rounded.Wallpaper,
-            badgeColor = colors.tertiaryContainer,
+            badgeColor = colors.surfaceContainerHigh,
             subtitle = "Choose home screen wallpaper",
             showChevron = false,
             onClick = onOpenWallpaper
@@ -537,37 +562,53 @@ private fun SettingsHome(
         SettingsLink(
             title = SettingsSection.GLOBAL_APPEARANCE.title,
             icon = Icons.Rounded.Palette,
-            badgeColor = colors.primaryContainer,
+            badgeColor = colors.surfaceContainerHigh,
             subtitle = "${settings.themeMode.label} · ${colorSource.label} · ${settings.surfaceStyle.label}"
         ) { onNavigate(SettingsSection.GLOBAL_APPEARANCE) },
         SettingsLink(
-            title = SettingsSection.GESTURES.title,
-            icon = Icons.Rounded.TouchApp,
-            badgeColor = colors.secondaryContainer,
-            subtitle = "Double tap: $doubleTapSummary · Swipe down: $swipeDownSummary"
-        ) { onNavigate(SettingsSection.GESTURES) },
-        SettingsLink(
-            title = SettingsSection.BACKUP.title,
-            icon = Icons.Rounded.Backup,
-            badgeColor = colors.tertiaryContainer,
-            subtitle = "Export .slbk · Import Petal or Smart Launcher"
-        ) { onNavigate(SettingsSection.BACKUP) }
-    )
-
-    SettingsLinkGroup(
-        "Pages",
-        SettingsLink(
             title = SettingsSection.HOME_SCREEN.title,
             icon = Icons.Rounded.Home,
-            badgeColor = colors.tertiaryContainer,
+            badgeColor = colors.surfaceContainerHigh,
             subtitle = "$dockPages dock $dockPageLabel · Labels $dockLabels"
         ) { onNavigate(SettingsSection.HOME_SCREEN) },
         SettingsLink(
             title = SettingsSection.APP_PAGE.title,
             icon = Icons.Rounded.Apps,
-            badgeColor = colors.primaryContainer,
+            badgeColor = colors.surfaceContainerHigh,
             subtitle = "${settings.drawerColumns} columns · $drawerStack · $categoriesSummary"
-        ) { onNavigate(SettingsSection.APP_PAGE) }
+        ) { onNavigate(SettingsSection.APP_PAGE) },
+        SettingsLink(
+            title = SettingsSection.GESTURES.title,
+            icon = Icons.Rounded.TouchApp,
+            badgeColor = colors.surfaceContainerHigh,
+            subtitle = "Double tap: $doubleTapSummary · Swipe down: $swipeDownSummary"
+        ) { onNavigate(SettingsSection.GESTURES) }
+    )
+
+    HorizontalDivider(
+        color = colors.outlineVariant.copy(alpha = 0.28f),
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+    )
+
+    SettingsLinkGroup(
+        "Privacy & Data",
+        SettingsLink(
+            title = SettingsSection.SECURITY.title,
+            icon = Icons.Rounded.Shield,
+            badgeColor = colors.surfaceContainerHigh,
+            subtitle = if (uiState.isVaultConfigured) "${uiState.hiddenApps.size} hidden · Protected" else "Not configured"
+        ) { onNavigate(SettingsSection.SECURITY) },
+        SettingsLink(
+            title = SettingsSection.BACKUP.title,
+            icon = Icons.Rounded.Backup,
+            badgeColor = colors.surfaceContainerHigh,
+            subtitle = "Export .slbk · Import Petal or Smart Launcher"
+        ) { onNavigate(SettingsSection.BACKUP) }
+    )
+
+    HorizontalDivider(
+        color = colors.outlineVariant.copy(alpha = 0.28f),
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
     )
 
     val context = LocalContext.current
@@ -581,23 +622,17 @@ private fun SettingsHome(
     }
 
     SettingsLinkGroup(
-        "Other",
-        SettingsLink(
-            title = SettingsSection.SECURITY.title,
-            icon = Icons.Rounded.Shield,
-            badgeColor = colors.secondaryContainer,
-            subtitle = if (uiState.isVaultConfigured) "${uiState.hiddenApps.size} hidden · Protected" else "Not configured"
-        ) { onNavigate(SettingsSection.SECURITY) },
+        "Support",
         SettingsLink(
             title = SettingsSection.TROUBLESHOOTING.title,
             icon = Icons.Rounded.BugReport,
-            badgeColor = colors.errorContainer,
+            badgeColor = colors.surfaceContainerHigh,
             subtitle = troubleshootingSubtitle
         ) { onNavigate(SettingsSection.TROUBLESHOOTING) },
         SettingsLink(
             title = "Version info",
             icon = Icons.Rounded.Info,
-            badgeColor = colors.surfaceContainerHighest,
+            badgeColor = colors.surfaceContainerHigh,
             subtitle = "Petal Launcher v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
             showChevron = false,
             onClick = null
@@ -618,64 +653,71 @@ private fun gestureSummary(
 @Composable
 private fun SettingsLinkGroup(label: String?, vararg links: SettingsLink) {
     val colors = MaterialTheme.colorScheme
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         if (!label.isNullOrBlank()) {
             Text(
-                label,
-                modifier = Modifier.padding(start = 12.dp),
+                text = label,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
                 style = MaterialTheme.typography.labelLarge,
                 color = colors.primary
             )
         }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            links.forEachIndexed { index, link ->
-                val shape = when {
-                    links.size == 1 -> RoundedCornerShape(24.dp)
-                    index == 0 -> RoundedCornerShape(24.dp, 24.dp, 6.dp, 6.dp)
-                    index == links.lastIndex -> RoundedCornerShape(6.dp, 6.dp, 24.dp, 24.dp)
-                    else -> RoundedCornerShape(6.dp)
+        links.forEach { link ->
+            val rowModifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (link.onClick != null) {
+                        Modifier.clickable(role = Role.Button, onClick = link.onClick)
+                    } else {
+                        Modifier
+                    }
+                )
+                .heightIn(min = 62.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+            Row(
+                modifier = rowModifier,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(link.badgeColor),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = link.icon,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
-                val content: @Composable () -> Unit = {
-                    Row(
-                        modifier = Modifier.heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(shape = CircleShape, color = link.badgeColor) {
-                            Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                                Icon(link.icon, contentDescription = null, modifier = Modifier.size(22.dp))
-                            }
-                        }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(link.title, style = MaterialTheme.typography.titleMedium)
-                            link.subtitle?.let {
-                                Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-                            }
-                        }
-                        if (link.showChevron) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.ArrowForwardIos,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = colors.onSurfaceVariant
-                            )
-                        }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = link.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.onSurface
+                    )
+                    link.subtitle?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
-                if (link.onClick != null) {
-                    Surface(
-                        onClick = link.onClick,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = shape,
-                        color = colors.surfaceContainerLow,
-                        content = content
-                    )
-                } else {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = shape,
-                        color = colors.surfaceContainerLow,
-                        content = content
+                if (link.showChevron) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForwardIos,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = colors.onSurfaceVariant.copy(alpha = 0.65f)
                     )
                 }
             }
@@ -725,15 +767,6 @@ private fun GlobalAppearanceSettings(
     SettingsCard("Launcher Aesthetic") {
         SettingsSegments(SurfaceStyle.entries, settings.surfaceStyle, SurfaceStyle::label) { style ->
             onUpdateSettings { it.copy(surfaceStyle = style) }
-        }
-    }
-    SettingsCard("Home Transition Animation") {
-        SettingsSegments(
-            DrawerTransitionStyle.entries,
-            settings.drawerTransitionStyle,
-            DrawerTransitionStyle::label
-        ) { style ->
-            onUpdateSettings { it.copy(drawerTransitionStyle = style) }
         }
     }
     SettingsCard("Custom Theme Color Editor") {
@@ -1275,10 +1308,13 @@ private fun GestureAppPickerDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                val gesturePickerListState = rememberLazyListState()
                 LazyColumn(
+                    state = gesturePickerListState,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 320.dp),
+                        .heightIn(max = 320.dp)
+                        .verticalScrollEdgeShadows(gesturePickerListState),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     items(filtered, key = { it.componentKey }) { app ->
@@ -2289,13 +2325,37 @@ private fun AppDrawerPreviewCard(
 @Composable
 private fun SettingsCard(
     title: String,
-    color: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    color: Color = Color.Unspecified,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), color = color) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+    val scheme = MaterialTheme.colorScheme
+    if (color != Color.Unspecified) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = color
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(title, style = MaterialTheme.typography.labelLarge, color = scheme.primary)
+                content()
+            }
+        }
+    } else {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = scheme.primary,
+                modifier = Modifier.padding(top = 4.dp)
+            )
             content()
+            HorizontalDivider(
+                color = scheme.outlineVariant.copy(alpha = 0.25f),
+                modifier = Modifier.padding(top = 6.dp)
+            )
         }
     }
 }
@@ -2371,14 +2431,18 @@ private fun SettingsToggle(
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(enabled = enabled, role = Role.Switch) { onCheckedChange(!checked) }
+            .padding(vertical = 6.dp, horizontal = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(label, style = MaterialTheme.typography.bodyLarge)
             subtitle?.let {
-                Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
         }
         Switch(
@@ -2417,23 +2481,36 @@ private fun SettingsSlider(
 @Composable
 private fun GestureSelector(label: String, current: GestureAction, onSelect: (GestureAction) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    Column {
-        Text(label, style = MaterialTheme.typography.bodyLarge)
-        Box {
-            OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
-                Text(current.label, Modifier.weight(1f))
-                Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
+    val scheme = MaterialTheme.colorScheme
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(role = Role.Button) { expanded = true }
+                .padding(vertical = 10.dp, horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(label, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface)
+                Text(current.label, style = MaterialTheme.typography.bodySmall, color = scheme.primary)
             }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                for (action in GestureAction.entries) {
-                    DropdownMenuItem(
-                        text = { Text(action.label) },
-                        onClick = {
-                            onSelect(action)
-                            expanded = false
-                        }
-                    )
-                }
+            Icon(
+                imageVector = Icons.Rounded.ArrowDropDown,
+                contentDescription = null,
+                tint = scheme.onSurfaceVariant
+            )
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            for (action in GestureAction.entries) {
+                DropdownMenuItem(
+                    text = { Text(action.label) },
+                    onClick = {
+                        onSelect(action)
+                        expanded = false
+                    }
+                )
             }
         }
     }
