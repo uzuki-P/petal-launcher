@@ -51,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -152,7 +153,25 @@ fun HomeScreen(
     onDrawerDragEnd: (shouldOpen: Boolean, velocityYPxPerSec: Float) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
-    val pagerState = rememberPagerState { 2 }
+    val dockPageCount = uiState.dockPages.size.coerceAtLeast(1)
+    val wrapDock = uiState.settings.wrapDockSwipe && dockPageCount > 1
+    val dockPagerCount = if (wrapDock) dockPageCount * 1000 else dockPageCount
+    val initialDockPage = if (wrapDock) {
+        (dockPagerCount / 2) - ((dockPagerCount / 2) % dockPageCount)
+    } else {
+        0
+    }
+    val pagerState = rememberPagerState(initialPage = initialDockPage) { dockPagerCount }
+    fun dockIndexForPage(page: Int): Int {
+        val mod = page % dockPageCount
+        return if (mod < 0) mod + dockPageCount else mod
+    }
+    LaunchedEffect(wrapDock, dockPageCount) {
+        val target = if (wrapDock) initialDockPage else dockIndexForPage(pagerState.currentPage)
+        if (pagerState.currentPage != target) {
+            pagerState.scrollToPage(target)
+        }
+    }
     var showHomeMenu by remember { mutableStateOf(false) }
     var showWidgetPicker by remember { mutableStateOf(false) }
     var showShortcutPicker by remember { mutableStateOf(false) }
@@ -432,7 +451,8 @@ fun HomeScreen(
                     modifier = dockModifier,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    HorizontalPager(state = pagerState) { pageIndex ->
+                    HorizontalPager(state = pagerState) { rawPageIndex ->
+                        val pageIndex = dockIndexForPage(rawPageIndex)
                         val slots = uiState.dockPages.getOrNull(pageIndex)?.slots.orEmpty()
                         Row(
                             modifier = Modifier
@@ -482,13 +502,14 @@ fun HomeScreen(
                         }
                     }
                     if (settings.showDockPageIndicator) {
+                        val activeDockPage = dockIndexForPage(pagerState.currentPage)
                         Row(
                             modifier = Modifier.padding(top = 2.dp, bottom = 7.dp),
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            repeat(pagerState.pageCount) { page ->
-                                val selected = pagerState.currentPage == page
+                            repeat(dockPageCount) { page ->
+                                val selected = activeDockPage == page
                                 val color = if (selected) {
                                     GlassColors.AccentSoft
                                 } else {

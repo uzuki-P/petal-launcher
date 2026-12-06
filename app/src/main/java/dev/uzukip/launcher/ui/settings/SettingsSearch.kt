@@ -111,7 +111,7 @@ internal object SettingsSearch {
             title = "Dock layout & appearance",
             sectionTitle = "Home screen",
             route = SettingsRoute.HOME_SCREEN,
-            keywords = listOf("dock background", "dock labels", "dock opacity", "dock color", "dock columns")
+            keywords = listOf("dock background", "dock labels", "dock opacity", "dock color", "dock columns", "wrap dock swipe", "loop")
         ),
 
         // App page / Drawer

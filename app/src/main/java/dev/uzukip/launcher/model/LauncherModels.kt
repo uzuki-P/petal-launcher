@@ -57,7 +57,7 @@ data class AppInfo(
         !isSystemApp && firstInstallTimeMs > 0L && (nowMs - firstInstallTimeMs) in 0L..NEW_APP_WINDOW_MS
 
     companion object {
-        private const val NEW_APP_WINDOW_MS = 3L * 24L * 60L * 60L * 1000L
+        private const val NEW_APP_WINDOW_MS = 12L * 60L * 60L * 1000L
     }
 }
 
@@ -416,6 +416,7 @@ data class LauncherSettings(
     val showDockLabels: Boolean = false,
     val showDockBackground: Boolean = true,
     val showDockPageIndicator: Boolean = true,
+    val wrapDockSwipe: Boolean = false,
     val dockCornerRadiusDp: Float = 28f,
     val dockUseCustomColor: Boolean = false,
     val dockBackgroundColor: Long = 0xFF121622L,

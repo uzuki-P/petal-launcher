@@ -1121,6 +1121,13 @@ private fun HomeScreenSettings(
         SettingsToggle("Show dock page indicator", settings.showDockPageIndicator) { enabled ->
             onUpdateSettings { it.copy(showDockPageIndicator = enabled) }
         }
+        SettingsToggle(
+            label = "Wrap dock swipe",
+            checked = settings.wrapDockSwipe,
+            subtitle = "Loop smoothly from the last dock page back to the first"
+        ) { enabled ->
+            onUpdateSettings { it.copy(wrapDockSwipe = enabled) }
+        }
         SettingsToggle("Show dock labels", settings.showDockLabels) { enabled ->
             onUpdateSettings { it.copy(showDockLabels = enabled) }
         }
@@ -1443,7 +1450,7 @@ private fun DrawerSettings(
         SettingsToggle(
             label = "Highlight newly installed apps",
             checked = settings.highlightNewApps,
-            subtitle = "Shows a subtle dot on apps installed in the last 3 days"
+            subtitle = "Shows a subtle dot on apps installed in the last 12 hours"
         ) { enabled ->
             onUpdateSettings { it.copy(highlightNewApps = enabled) }
         }

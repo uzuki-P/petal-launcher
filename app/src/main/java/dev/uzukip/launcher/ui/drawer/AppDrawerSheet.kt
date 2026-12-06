@@ -525,37 +525,39 @@ fun AppDrawerSheet(
                         selectedMoveKey = if (isReorderingThis) selectedMoveKey else null,
                         emptyHint = "No apps in ${category.label}. Long-press any app to move it here.",
                         header = {
-                            if (isReorderingThis) {
-                                ReorderBanner(
-                                    hasSelection = selectedMoveKey != null,
-                                    primaryText = drawerPrimaryText,
-                                    secondaryText = drawerSecondaryText,
-                                    onAutoSort = {
-                                        reorderingCategoryId = null
-                                        selectedMoveKey = null
-                                        onResetCategoryAutoSortById(category.id)
-                                    },
-                                    onDone = {
-                                        reorderingCategoryId = null
-                                        selectedMoveKey = null
-                                    }
-                                )
-                            } else {
-                                InlineCategoryHeader(
-                                    title = category.label,
-                                    itemCount = entries.size,
-                                    isCustomOrdered = isCustomOrdered,
-                                    showPlayStoreIcon = uiState.settings.showPlayStoreIcon,
-                                    primaryText = drawerPrimaryText,
-                                    secondaryText = drawerSecondaryText,
-                                    onStartSearch = { searchExpanded = true },
-                                    onOpenPlayStore = { appRepository.openPlayStore() },
-                                    onCreateFolder = { creatingFolderFor = category.id to emptyList() },
-                                    onStartReorder = { requestReorder(category) },
-                                    onResetAutoSort = { onResetCategoryAutoSortById(category.id) },
-                                    onOpenHiddenVault = onOpenHiddenVault,
-                                    onOpenSettings = onOpenSettings
-                                )
+                            if (barPosition != CategoryBarPosition.BOTTOM) {
+                                if (isReorderingThis) {
+                                    ReorderBanner(
+                                        hasSelection = selectedMoveKey != null,
+                                        primaryText = drawerPrimaryText,
+                                        secondaryText = drawerSecondaryText,
+                                        onAutoSort = {
+                                            reorderingCategoryId = null
+                                            selectedMoveKey = null
+                                            onResetCategoryAutoSortById(category.id)
+                                        },
+                                        onDone = {
+                                            reorderingCategoryId = null
+                                            selectedMoveKey = null
+                                        }
+                                    )
+                                } else {
+                                    InlineCategoryHeader(
+                                        title = category.label,
+                                        itemCount = entries.size,
+                                        isCustomOrdered = isCustomOrdered,
+                                        showPlayStoreIcon = uiState.settings.showPlayStoreIcon,
+                                        primaryText = drawerPrimaryText,
+                                        secondaryText = drawerSecondaryText,
+                                        onStartSearch = { searchExpanded = true },
+                                        onOpenPlayStore = { appRepository.openPlayStore() },
+                                        onCreateFolder = { creatingFolderFor = category.id to emptyList() },
+                                        onStartReorder = { requestReorder(category) },
+                                        onResetAutoSort = { onResetCategoryAutoSortById(category.id) },
+                                        onOpenHiddenVault = onOpenHiddenVault,
+                                        onOpenSettings = onOpenSettings
+                                    )
+                                }
                             }
                         },
                         primaryText = drawerPrimaryText,
@@ -657,6 +659,50 @@ fun AppDrawerSheet(
         } else {
             drawerContent(Modifier.weight(1f).fillMaxWidth())
             if (showCategoryBar) {
+                if (!searching && categories.isNotEmpty()) {
+                    val activeCategory = categories[categoryIndexForPage(pagerState.currentPage)]
+                    val activeEntries = uiState.drawerEntriesByCategoryId[activeCategory.id].orEmpty()
+                    val isReorderingActive = reorderingCategoryId == activeCategory.id
+                    val isCustomOrderedActive = activeCategory.id in uiState.customOrderedCategoryIds
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                    ) {
+                        if (isReorderingActive) {
+                            ReorderBanner(
+                                hasSelection = selectedMoveKey != null,
+                                primaryText = drawerPrimaryText,
+                                secondaryText = drawerSecondaryText,
+                                onAutoSort = {
+                                    reorderingCategoryId = null
+                                    selectedMoveKey = null
+                                    onResetCategoryAutoSortById(activeCategory.id)
+                                },
+                                onDone = {
+                                    reorderingCategoryId = null
+                                    selectedMoveKey = null
+                                }
+                            )
+                        } else {
+                            InlineCategoryHeader(
+                                title = activeCategory.label,
+                                itemCount = activeEntries.size,
+                                isCustomOrdered = isCustomOrderedActive,
+                                showPlayStoreIcon = uiState.settings.showPlayStoreIcon,
+                                primaryText = drawerPrimaryText,
+                                secondaryText = drawerSecondaryText,
+                                onStartSearch = { searchExpanded = true },
+                                onOpenPlayStore = { appRepository.openPlayStore() },
+                                onCreateFolder = { creatingFolderFor = activeCategory.id to emptyList() },
+                                onStartReorder = { requestReorder(activeCategory) },
+                                onResetAutoSort = { onResetCategoryAutoSortById(activeCategory.id) },
+                                onOpenHiddenVault = onOpenHiddenVault,
+                                onOpenSettings = onOpenSettings
+                            )
+                        }
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()

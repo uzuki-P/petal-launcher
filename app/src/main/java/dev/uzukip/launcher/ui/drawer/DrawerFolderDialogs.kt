@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -158,21 +159,27 @@ fun FolderOpenDialog(
                         color = mutedColor
                     )
                 }
-                if (apps.size > 1) {
-                    Box {
-                        IconButton(onClick = { sortMenuExpanded = true }) {
-                            Icon(
-                                Icons.Rounded.SwapVert,
-                                contentDescription = "Sort folder",
-                                tint = if (isReordering) scheme.primary else mutedColor
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = sortMenuExpanded,
-                            onDismissRequest = { sortMenuExpanded = false }
-                        ) {
+                IconButton(onClick = onAddApps) {
+                    Icon(Icons.Outlined.Add, contentDescription = "Add apps", tint = mutedColor)
+                }
+                Box {
+                    IconButton(onClick = { sortMenuExpanded = true }) {
+                        Icon(
+                            Icons.Rounded.MoreVert,
+                            contentDescription = "Folder options",
+                            tint = if (isReordering) scheme.primary else mutedColor
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = sortMenuExpanded,
+                        onDismissRequest = { sortMenuExpanded = false }
+                    ) {
+                        if (apps.size > 1) {
                             DropdownMenuItem(
                                 text = { Text(if (isReordering) "Done reordering" else "Reorder manually") },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.OpenWith, contentDescription = null)
+                                },
                                 onClick = {
                                     sortMenuExpanded = false
                                     isReordering = !isReordering
@@ -181,6 +188,9 @@ fun FolderOpenDialog(
                             )
                             DropdownMenuItem(
                                 text = { Text("Sort A-Z") },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.SwapVert, contentDescription = null)
+                                },
                                 onClick = {
                                     sortMenuExpanded = false
                                     isReordering = false
@@ -190,6 +200,9 @@ fun FolderOpenDialog(
                             )
                             DropdownMenuItem(
                                 text = { Text("Sort Z-A") },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.SwapVert, contentDescription = null)
+                                },
                                 onClick = {
                                     sortMenuExpanded = false
                                     isReordering = false
@@ -197,22 +210,42 @@ fun FolderOpenDialog(
                                     onSortApps(true)
                                 }
                             )
+                            HorizontalDivider()
                         }
+                        DropdownMenuItem(
+                            text = { Text("Rename folder") },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.Edit, contentDescription = null)
+                            },
+                            onClick = {
+                                sortMenuExpanded = false
+                                onRenameFolder()
+                            }
+                        )
+                        if (onPickColor != null) {
+                            DropdownMenuItem(
+                                text = { Text("Folder color") },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.Palette, contentDescription = null)
+                                },
+                                onClick = {
+                                    sortMenuExpanded = false
+                                    onPickColor()
+                                }
+                            )
+                        }
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("Delete folder", color = scheme.error) },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.Delete, contentDescription = null, tint = scheme.error)
+                            },
+                            onClick = {
+                                sortMenuExpanded = false
+                                onDeleteFolder()
+                            }
+                        )
                     }
-                }
-                if (onPickColor != null) {
-                    IconButton(onClick = onPickColor) {
-                        Icon(Icons.Outlined.Palette, contentDescription = "Folder color", tint = mutedColor)
-                    }
-                }
-                IconButton(onClick = onAddApps) {
-                    Icon(Icons.Outlined.Add, contentDescription = "Add apps", tint = mutedColor)
-                }
-                IconButton(onClick = onRenameFolder) {
-                    Icon(Icons.Outlined.Edit, contentDescription = "Rename folder", tint = mutedColor)
-                }
-                IconButton(onClick = onDeleteFolder) {
-                    Icon(Icons.Outlined.Delete, contentDescription = "Delete folder", tint = scheme.error)
                 }
             }
 

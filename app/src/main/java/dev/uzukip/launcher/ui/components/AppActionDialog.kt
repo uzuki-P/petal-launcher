@@ -160,10 +160,12 @@ fun AppActionDialog(
                 label = "appMenuMode"
             ) { showCategories ->
                 if (!showCategories) {
+                    val menuScrollState = rememberScrollState()
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
+                            .verticalScrollEdgeShadows(menuScrollState)
+                            .verticalScroll(menuScrollState)
                             .padding(vertical = 10.dp)
                     ) {
                         // Header: App icon, title, subtitle, App Info & Uninstall buttons
@@ -352,208 +354,251 @@ fun AppActionDialog(
                             modifier = Modifier.padding(horizontal = 16.dp)
                         )
 
-                        Spacer(Modifier.height(4.dp))
-
-                        // Category row (omitted for hidden apps)
-                        if (!isHidden && (onMoveCategory != null || onMoveCategoryId != null)) {
-                            AppPopupMenuRow(
-                                icon = Icons.AutoMirrored.Outlined.DriveFileMove,
-                                label = "Category",
-                                trailing = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Text(
-                                            text = currentCategoryLabel,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = scheme.onSurfaceVariant
-                                        )
-                                        Icon(
-                                            Icons.Rounded.ChevronRight,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                            tint = scheme.onSurfaceVariant
-                                        )
-                                    }
-                                },
-                                onClick = { pickingCategory = true }
-                            )
-                        }
-
-                        if (onRenameApp != null) {
-                            AppPopupMenuRow(
-                                icon = Icons.Outlined.Edit,
-                                label = "Rename",
-                                onClick = { renamingApp = true }
-                            )
-                        }
-
-                        if (onEditAppIcon != null) {
-                            AppPopupMenuRow(
-                                icon = Icons.Outlined.Palette,
-                                label = "Edit icon",
-                                onClick = { editingIcon = true }
-                            )
-                        }
-
-                        if (!isHidden && onRemoveFromFolder != null) {
-                            AppPopupMenuRow(
-                                icon = Icons.Outlined.FolderOff,
-                                label = "Remove from folder",
-                                onClick = {
-                                    onDismiss()
-                                    onRemoveFromFolder()
-                                }
-                            )
-                        } else if (!isHidden && onAddToFolder != null) {
-                            AppPopupMenuRow(
-                                icon = Icons.Outlined.CreateNewFolder,
-                                label = "Add to folder",
-                                onClick = {
-                                    onDismiss()
-                                    onAddToFolder()
-                                }
-                            )
-                        }
-
-                        if (!isHidden && onMoveIcon != null) {
-                            AppPopupMenuRow(
-                                icon = Icons.Outlined.OpenWith,
-                                label = "Move icon",
-                                onClick = {
-                                    onDismiss()
-                                    onMoveIcon()
-                                }
-                            )
-                        }
-
-                        if (!isHidden && onAddAppToHome != null) {
-                            AppPopupMenuRow(
-                                icon = Icons.Outlined.AddToHomeScreen,
-                                label = "Add to home",
-                                onClick = {
-                                    onDismiss()
-                                    onAddAppToHome()
-                                }
-                            )
-                        }
-
-                        if (!isHidden && onRemoveFromHome != null) {
-                            AppPopupMenuRow(
-                                icon = Icons.Outlined.RemoveCircleOutline,
-                                label = "Remove from home",
-                                onClick = {
-                                    onDismiss()
-                                    onRemoveFromHome()
-                                }
-                            )
-                        }
-
-                        // Dock row: Replace/Remove when opened from Dock, Pin Page 1/2 when opened from Drawer
-                        if (dockSlot != null && (onReplaceDockSlot != null || onRemoveFromDock != null)) {
+                        // Quick actions pill row: Rename, Edit icon, Hide / Unhide
+                        val hasHideAction = (isHidden && onUnhideApp != null) || (!isHidden && onRequestHideApp != null)
+                        if (onRenameApp != null || onEditAppIcon != null || hasHideAction) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 52.dp)
-                                    .padding(start = 18.dp, end = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(
-                                    Icons.Outlined.PushPin,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(22.dp),
-                                    tint = scheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.width(14.dp))
-                                Text(
-                                    text = "Dock slot",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (onReplaceDockSlot != null) {
-                                    TextButton(
+                                if (onRenameApp != null) {
+                                    AppQuickActionChip(
+                                        icon = Icons.Outlined.Edit,
+                                        label = "Rename",
+                                        onClick = { renamingApp = true },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (onEditAppIcon != null) {
+                                    AppQuickActionChip(
+                                        icon = Icons.Outlined.Palette,
+                                        label = "Edit icon",
+                                        onClick = { editingIcon = true },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (isHidden && onUnhideApp != null) {
+                                    AppQuickActionChip(
+                                        icon = Icons.Outlined.Visibility,
+                                        label = "Unhide",
                                         onClick = {
                                             onDismiss()
-                                            onReplaceDockSlot()
+                                            onUnhideApp()
                                         },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                    ) {
-                                        Text("Replace")
-                                    }
-                                }
-                                if (onRemoveFromDock != null) {
-                                    TextButton(
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                } else if (!isHidden && onRequestHideApp != null) {
+                                    AppQuickActionChip(
+                                        icon = Icons.Outlined.VisibilityOff,
+                                        label = "Hide",
                                         onClick = {
                                             onDismiss()
-                                            onRemoveFromDock()
+                                            onRequestHideApp()
                                         },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                    ) {
-                                        Text("Remove", color = scheme.error)
-                                    }
-                                }
-                            }
-                        } else if (!isHidden && onPinToDock != null) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 52.dp)
-                                    .padding(start = 18.dp, end = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    Icons.Outlined.PushPin,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(22.dp),
-                                    tint = scheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.width(14.dp))
-                                Text(
-                                    text = "Pin to dock",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                TextButton(
-                                    onClick = {
-                                        onDismiss()
-                                        onPinToDock(0)
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                ) {
-                                    Text("Page 1")
-                                }
-                                TextButton(
-                                    onClick = {
-                                        onDismiss()
-                                        onPinToDock(1)
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                ) {
-                                    Text("Page 2")
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
                             }
                         }
 
-                        // Hide / Unhide row
-                        if (isHidden && onUnhideApp != null) {
-                            AppPopupMenuRow(
-                                icon = Icons.Outlined.Visibility,
-                                label = "Unhide app",
-                                onClick = {
-                                    onDismiss()
-                                    onUnhideApp()
-                                }
+                        // Organize group: Category, Folder, Move
+                        val hasOrganize = !isHidden && (
+                            onMoveCategory != null ||
+                                onMoveCategoryId != null ||
+                                onRemoveFromFolder != null ||
+                                onAddToFolder != null ||
+                                onMoveIcon != null
                             )
-                        } else if (!isHidden && onRequestHideApp != null) {
-                            AppPopupMenuRow(
-                                icon = Icons.Outlined.VisibilityOff,
-                                label = "Hide app",
-                                onClick = {
-                                    onDismiss()
-                                    onRequestHideApp()
-                                }
+                        if (hasOrganize) {
+                            HorizontalDivider(
+                                color = scheme.outlineVariant.copy(alpha = 0.3f),
+                                modifier = Modifier.padding(horizontal = 16.dp)
                             )
+                            Text(
+                                text = "Organize",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = scheme.primary,
+                                modifier = Modifier.padding(start = 18.dp, top = 8.dp, bottom = 2.dp)
+                            )
+                            if (onMoveCategory != null || onMoveCategoryId != null) {
+                                AppPopupMenuRow(
+                                    icon = Icons.AutoMirrored.Outlined.DriveFileMove,
+                                    label = "Category",
+                                    trailing = {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = currentCategoryLabel,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = scheme.onSurfaceVariant
+                                            )
+                                            Icon(
+                                                Icons.Rounded.ChevronRight,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                                tint = scheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    onClick = { pickingCategory = true }
+                                )
+                            }
+                            if (onRemoveFromFolder != null) {
+                                AppPopupMenuRow(
+                                    icon = Icons.Outlined.FolderOff,
+                                    label = "Remove from folder",
+                                    onClick = {
+                                        onDismiss()
+                                        onRemoveFromFolder()
+                                    }
+                                )
+                            } else if (onAddToFolder != null) {
+                                AppPopupMenuRow(
+                                    icon = Icons.Outlined.CreateNewFolder,
+                                    label = "Add to folder",
+                                    onClick = {
+                                        onDismiss()
+                                        onAddToFolder()
+                                    }
+                                )
+                            }
+                            if (onMoveIcon != null) {
+                                AppPopupMenuRow(
+                                    icon = Icons.Outlined.OpenWith,
+                                    label = "Move icon",
+                                    onClick = {
+                                        onDismiss()
+                                        onMoveIcon()
+                                    }
+                                )
+                            }
+                        }
+
+                        // Home & Dock group
+                        val hasPlacement = !isHidden && (
+                            onAddAppToHome != null ||
+                                onRemoveFromHome != null ||
+                                (dockSlot != null && (onReplaceDockSlot != null || onRemoveFromDock != null)) ||
+                                onPinToDock != null
+                            )
+                        if (hasPlacement) {
+                            HorizontalDivider(
+                                color = scheme.outlineVariant.copy(alpha = 0.3f),
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                            Text(
+                                text = "Home & Dock",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = scheme.primary,
+                                modifier = Modifier.padding(start = 18.dp, top = 8.dp, bottom = 2.dp)
+                            )
+                            if (onAddAppToHome != null) {
+                                AppPopupMenuRow(
+                                    icon = Icons.Outlined.AddToHomeScreen,
+                                    label = "Add to home",
+                                    onClick = {
+                                        onDismiss()
+                                        onAddAppToHome()
+                                    }
+                                )
+                            }
+                            if (onRemoveFromHome != null) {
+                                AppPopupMenuRow(
+                                    icon = Icons.Outlined.RemoveCircleOutline,
+                                    label = "Remove from home",
+                                    onClick = {
+                                        onDismiss()
+                                        onRemoveFromHome()
+                                    }
+                                )
+                            }
+                            if (dockSlot != null && (onReplaceDockSlot != null || onRemoveFromDock != null)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .padding(start = 18.dp, end = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.PushPin,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(22.dp),
+                                        tint = scheme.onSurfaceVariant
+                                    )
+                                    Spacer(Modifier.width(14.dp))
+                                    Text(
+                                        text = "Dock slot",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (onReplaceDockSlot != null) {
+                                        TextButton(
+                                            onClick = {
+                                                onDismiss()
+                                                onReplaceDockSlot()
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Text("Replace")
+                                        }
+                                    }
+                                    if (onRemoveFromDock != null) {
+                                        TextButton(
+                                            onClick = {
+                                                onDismiss()
+                                                onRemoveFromDock()
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Text("Remove", color = scheme.error)
+                                        }
+                                    }
+                                }
+                            } else if (onPinToDock != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .padding(start = 18.dp, end = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.PushPin,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(22.dp),
+                                        tint = scheme.onSurfaceVariant
+                                    )
+                                    Spacer(Modifier.width(14.dp))
+                                    Text(
+                                        text = "Pin to dock",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            onDismiss()
+                                            onPinToDock(0)
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text("Page 1")
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            onDismiss()
+                                            onPinToDock(1)
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text("Page 2")
+                                    }
+                                }
+                            }
                         }
                     }
                 } else {
@@ -928,6 +973,44 @@ private fun AppPopupMenuRow(
             modifier = Modifier.weight(1f)
         )
         trailing?.invoke()
+    }
+}
+
+@Composable
+private fun AppQuickActionChip(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = scheme.surfaceContainerHighest,
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = scheme.primary
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
