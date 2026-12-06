@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,6 +56,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,10 +66,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -109,6 +113,10 @@ fun FolderOpenDialog(
     }
     val isAmoledActive = settings.isDark(isSystemInDarkTheme()) && settings.amoledBlack
     val isImmersive = settings.folderDialogStyle == FolderDialogStyle.IMMERSIVE
+    val bottomRightFlow = settings.bottomRightIconFlow
+    val floatAtBottom = settings.stackFromBottom || bottomRightFlow
+    val originalDirection = LocalLayoutDirection.current
+    val gridDirection = if (bottomRightFlow) LayoutDirection.Rtl else originalDirection
     val iconSize = settings.drawerIconSizeDp.coerceIn(40, 64).dp
     val labelFontSize = settings.drawerLabelSizeSp.coerceIn(10, 16).sp
     val labelLines = if (settings.drawerTwoLineLabels) 2 else 1
@@ -263,86 +271,99 @@ fun FolderOpenDialog(
                 }
             } else {
                 val folderGridState = rememberLazyGridState()
-                LazyVerticalGrid(
-                    state = folderGridState,
-                    columns = GridCells.Fixed(if (isImmersive) settings.drawerColumns.coerceIn(4, 6) else 4),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = if (isImmersive) 540.dp else 360.dp)
-                        .verticalScrollEdgeShadows(folderGridState),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(apps, key = { it.componentKey }) { app ->
-                        val isSelected = isReordering && selectedMovePackage == app.packageName
-                        val tileShape = RoundedCornerShape(12.dp)
-                        val highlightModifier = when {
-                            isSelected -> Modifier
-                                .background(scheme.primaryContainer.copy(alpha = 0.7f), tileShape)
-                                .border(BorderStroke(1.5.dp, scheme.primary), tileShape)
-                            isReordering -> Modifier
-                                .background(scheme.surfaceContainerHighest.copy(alpha = 0.35f), tileShape)
-                            else -> Modifier
-                        }
-                        val appBadge = if (settings.showNotificationBadges) {
-                            badgeCounts[app.packageName] ?: 0
+                CompositionLocalProvider(LocalLayoutDirection provides gridDirection) {
+                    LazyVerticalGrid(
+                        state = folderGridState,
+                        columns = GridCells.Fixed(if (isImmersive) settings.drawerColumns.coerceIn(4, 6) else 4),
+                        reverseLayout = bottomRightFlow,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = if (isImmersive) 540.dp else 360.dp)
+                            .verticalScrollEdgeShadows(
+                                state = folderGridState,
+                                reverseLayout = bottomRightFlow,
+                                shadowHeight = 36.dp
+                            ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = if (floatAtBottom) {
+                            Arrangement.spacedBy(12.dp, Alignment.Bottom)
                         } else {
-                            0
+                            Arrangement.spacedBy(12.dp, Alignment.Top)
                         }
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(tileShape)
-                                .then(highlightModifier)
-                                .combinedClickable(
-                                    role = Role.Button,
-                                    onClick = {
-                                        if (isReordering) {
-                                            val current = selectedMovePackage
-                                            when {
-                                                current == null -> selectedMovePackage = app.packageName
-                                                current == app.packageName -> selectedMovePackage = null
-                                                else -> {
-                                                    onReorderApp(current, app.packageName)
-                                                    selectedMovePackage = null
+                    ) {
+                        items(apps, key = { it.componentKey }) { app ->
+                            CompositionLocalProvider(LocalLayoutDirection provides originalDirection) {
+                                val isSelected = isReordering && selectedMovePackage == app.packageName
+                                val tileShape = RoundedCornerShape(12.dp)
+                                val highlightModifier = when {
+                                    isSelected -> Modifier
+                                        .background(scheme.primaryContainer.copy(alpha = 0.7f), tileShape)
+                                        .border(BorderStroke(1.5.dp, scheme.primary), tileShape)
+                                    isReordering -> Modifier
+                                        .background(scheme.surfaceContainerHighest.copy(alpha = 0.35f), tileShape)
+                                    else -> Modifier
+                                }
+                                val appBadge = if (settings.showNotificationBadges) {
+                                    badgeCounts[app.packageName] ?: 0
+                                } else {
+                                    0
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(tileShape)
+                                        .then(highlightModifier)
+                                        .combinedClickable(
+                                            role = Role.Button,
+                                            onClick = {
+                                                if (isReordering) {
+                                                    val current = selectedMovePackage
+                                                    when {
+                                                        current == null -> selectedMovePackage = app.packageName
+                                                        current == app.packageName -> selectedMovePackage = null
+                                                        else -> {
+                                                            onReorderApp(current, app.packageName)
+                                                            selectedMovePackage = null
+                                                        }
+                                                    }
+                                                } else {
+                                                    onDismiss()
+                                                    onLaunchApp(app)
                                                 }
+                                            },
+                                            onLongClick = {
+                                                if (!isReordering) onAppActions(app)
                                             }
-                                        } else {
-                                            onDismiss()
-                                            onLaunchApp(app)
-                                        }
-                                    },
-                                    onLongClick = {
-                                        if (!isReordering) onAppActions(app)
+                                        )
+                                        .padding(horizontal = 4.dp, vertical = 5.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    AdaptiveAppIcon(
+                                        app = app,
+                                        appRepository = appRepository,
+                                        appearance = settings.iconAppearance,
+                                        size = iconSize,
+                                        badgeCount = appBadge,
+                                        showBadgeCount = settings.showNotificationCount,
+                                        modifier = Modifier.clearAndSetSemantics {}
+                                    )
+                                    if (settings.showDrawerLabels) {
+                                        Text(
+                                            text = app.label,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = labelFontSize,
+                                                lineHeight = (settings.drawerLabelSizeSp.coerceIn(10, 16) + 3).sp
+                                            ),
+                                            color = titleColor,
+                                            minLines = labelLines,
+                                            maxLines = labelLines,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center
+                                        )
                                     }
-                                )
-                                .padding(horizontal = 4.dp, vertical = 5.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            AdaptiveAppIcon(
-                                app = app,
-                                appRepository = appRepository,
-                                appearance = settings.iconAppearance,
-                                size = iconSize,
-                                badgeCount = appBadge,
-                                showBadgeCount = settings.showNotificationCount,
-                                modifier = Modifier.clearAndSetSemantics {}
-                            )
-                            if (settings.showDrawerLabels) {
-                                Text(
-                                    text = app.label,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = labelFontSize,
-                                        lineHeight = (settings.drawerLabelSizeSp.coerceIn(10, 16) + 3).sp
-                                    ),
-                                    color = titleColor,
-                                    minLines = labelLines,
-                                    maxLines = labelLines,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center
-                                )
+                                }
                             }
                         }
                     }
@@ -351,6 +372,7 @@ fun FolderOpenDialog(
         }
     }
 
+    val dialogAlignment = if (floatAtBottom) Alignment.BottomCenter else Alignment.Center
     if (isImmersive) {
         Dialog(
             onDismissRequest = onDismiss,
@@ -360,31 +382,71 @@ fun FolderOpenDialog(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(if (isAmoledActive) Color(0xF2000000) else Color(0xD90B0E17))
-                    .clickable(onClick = onDismiss)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss
+                    )
                     .safeDrawingPadding()
-                    .padding(horizontal = 12.dp, vertical = 20.dp),
-                contentAlignment = Alignment.Center
+                    .padding(
+                        start = 12.dp,
+                        end = 12.dp,
+                        top = 20.dp,
+                        bottom = if (floatAtBottom) 28.dp else 20.dp
+                    ),
+                contentAlignment = dialogAlignment
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = false, onClick = {})
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
                 ) {
                     folderBody(Color.White, Color(0xFFB7C0D6))
                 }
             }
         }
     } else {
-        Dialog(onDismissRequest = onDismiss) {
-            Surface(
-                shape = RoundedCornerShape(28.dp),
-                color = scheme.surfaceContainerHigh,
-                contentColor = scheme.onSurface,
-                tonalElevation = 6.dp,
-                shadowElevation = 10.dp,
-                modifier = Modifier.fillMaxWidth()
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss
+                    )
+                    .safeDrawingPadding()
+                    .padding(
+                        start = 24.dp,
+                        end = 24.dp,
+                        top = 20.dp,
+                        bottom = if (floatAtBottom) 24.dp else 20.dp
+                    ),
+                contentAlignment = dialogAlignment
             ) {
-                folderBody(scheme.onSurface, scheme.onSurfaceVariant)
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = scheme.surfaceContainerHigh,
+                    contentColor = scheme.onSurface,
+                    tonalElevation = 6.dp,
+                    shadowElevation = 10.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                ) {
+                    folderBody(scheme.onSurface, scheme.onSurfaceVariant)
+                }
             }
         }
     }
