@@ -197,6 +197,10 @@ fun AppDrawerSheet(
     onOpenHiddenVault: () -> Unit,
     onOpenSettings: () -> Unit,
     onHapticFeedback: () -> Unit,
+    scrimAlphaMultiplier: Float = 1f,
+    contentAlpha: Float = 1f,
+    contentTranslationY: Float = 0f,
+    contentScale: Float = 1f,
     modifier: Modifier = Modifier
 ) {
     val showCategoryBar = uiState.settings.showCategoryBar
@@ -580,29 +584,44 @@ fun AppDrawerSheet(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .graphicsLayer { translationY = animatedPullOffset }
-            .background(drawerScrimColor)
-            .nestedScroll(pullToCloseConnection)
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    waitForUpOrCancellation()
-                    if (!closedByPull && pullDownPx >= closePullThresholdPx) {
-                        closedByPull = true
-                        pullDownPx = 0f
-                        closeDrawer()
-                    } else {
-                        pullDownPx = 0f
+    val pullFraction = (animatedPullOffset / 160f).coerceIn(0f, 1f)
+    val effectiveScrimAlpha = (scrimAlphaMultiplier * (1f - pullFraction * 0.45f)).coerceIn(0f, 1f)
+
+    Box(modifier = modifier.fillMaxSize()) {
+        // Full-screen scrim fades smoothly edge-to-edge without any hard translating box border.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(drawerScrimColor.copy(alpha = drawerScrimColor.alpha * effectiveScrimAlpha))
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    alpha = contentAlpha
+                    translationY = contentTranslationY + animatedPullOffset
+                    scaleX = contentScale
+                    scaleY = contentScale
+                }
+                .nestedScroll(pullToCloseConnection)
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        waitForUpOrCancellation()
+                        if (!closedByPull && pullDownPx >= closePullThresholdPx) {
+                            closedByPull = true
+                            pullDownPx = 0f
+                            closeDrawer()
+                        } else {
+                            pullDownPx = 0f
+                        }
                     }
                 }
-            }
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
-    ) {
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+        ) {
         if (showCategoryBar && (barPosition == CategoryBarPosition.LEFT || barPosition == CategoryBarPosition.RIGHT)) {
             Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 if (barPosition == CategoryBarPosition.LEFT) {
@@ -656,6 +675,7 @@ fun AppDrawerSheet(
                     )
                 }
             }
+        }
         }
     }
 

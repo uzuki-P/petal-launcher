@@ -489,12 +489,18 @@ class MainActivity : FragmentActivity() {
         }
         val homeAlpha = (otherOverlayHomeAlpha * drawerHomeAlpha).coerceIn(0f, 1f)
         val homeScale = if (transitionStyle == DrawerTransitionStyle.ZOOM) 1f - 0.06f * p else 1f
+        val homeTranslationY = if (transitionStyle == DrawerTransitionStyle.FADE) {
+            -p * with(density) { 28.dp.toPx() }
+        } else {
+            0f
+        }
         val homeBlur = if (transitionStyle == DrawerTransitionStyle.BLUR) (16f * p).dp else 0.dp
         val homeModifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
                 scaleX = homeScale
                 scaleY = homeScale
+                translationY = homeTranslationY
             }
             .let { mod ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && homeBlur > 0.dp) {
@@ -597,16 +603,12 @@ class MainActivity : FragmentActivity() {
 
             val showDrawerLayer = activeOverlay == LauncherOverlay.DRAWER || p > 0.001f
             if (showDrawerLayer) {
-                val drawerAlpha = if (transitionStyle == DrawerTransitionStyle.NONE && !isDraggingDrawer) {
-                    p
-                } else {
-                    (p * 1.35f).coerceIn(0f, 1f)
-                }
-                val drawerTranslationY = when {
+                val drawerContentAlpha = p
+                val drawerContentTranslationY = when {
                     transitionStyle == DrawerTransitionStyle.NONE && !isDraggingDrawer -> 0f
-                    transitionStyle == DrawerTransitionStyle.ZOOM -> (1f - p) * (travelPx * 0.45f)
-                    transitionStyle == DrawerTransitionStyle.BLUR -> (1f - p) * (travelPx * 0.5f)
-                    else -> (1f - p) * travelPx
+                    transitionStyle == DrawerTransitionStyle.ZOOM -> (1f - p) * with(density) { 48.dp.toPx() }
+                    transitionStyle == DrawerTransitionStyle.BLUR -> (1f - p) * with(density) { 56.dp.toPx() }
+                    else -> (1f - p) * with(density) { 96.dp.toPx() }
                 }
                 val drawerScale = if (transitionStyle == DrawerTransitionStyle.ZOOM) {
                     0.92f + 0.08f * p
@@ -616,12 +618,6 @@ class MainActivity : FragmentActivity() {
                 val drawerContainerModifier = Modifier
                     .fillMaxSize()
                     .zIndex(1f)
-                    .graphicsLayer {
-                        alpha = drawerAlpha
-                        translationY = drawerTranslationY
-                        scaleX = drawerScale
-                        scaleY = drawerScale
-                    }
                     .let { mod ->
                         if (activeOverlay == LauncherOverlay.DRAWER) {
                             mod.pointerInput(Unit) {
@@ -685,6 +681,10 @@ class MainActivity : FragmentActivity() {
                         onOpenHiddenVault = ::openVault,
                         onOpenSettings = viewModel::openSettings,
                         onHapticFeedback = triggerHaptic,
+                        scrimAlphaMultiplier = p,
+                        contentAlpha = drawerContentAlpha,
+                        contentTranslationY = drawerContentTranslationY,
+                        contentScale = drawerScale,
                         modifier = Modifier.fillMaxSize()
                     )
                 }

@@ -82,7 +82,12 @@ internal object SettingsSearch {
             title = "Icon appearance",
             sectionTitle = "Global appearance",
             route = SettingsRoute.ICONS,
-            keywords = listOf("icon shape", "flower", "squircle", "circle", "adaptive", "foreground scale", "glass rim")
+            keywords = listOf(
+                "icon shape", "flower", "squircle", "circle", "square", "teardrop",
+                "leaf", "pebble", "vessel", "arch", "hexagon", "octagon",
+                "clover", "cookie", "diamond", "shield",
+                "adaptive", "foreground scale", "glass rim"
+            )
         ),
 
         // Gestures

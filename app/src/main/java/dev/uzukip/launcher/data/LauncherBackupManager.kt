@@ -728,12 +728,22 @@ object LauncherBackupManager {
     private fun mapIconShape(raw: String?): IconShape? {
         val v = raw?.trim()?.lowercase() ?: return null
         return when {
-            v.contains("flower") || v.contains("cookie") -> IconShape.FLOWER
+            v.contains("cookie") -> IconShape.COOKIE
+            v.contains("clover") -> IconShape.CLOVER
+            v.contains("flower") -> IconShape.FLOWER
             v.contains("squircle") -> IconShape.SQUIRCLE
-            v.contains("circle") || v.contains("round") && !v.contains("square") -> IconShape.CIRCLE
-            v.contains("square") || v.contains("rounded") -> IconShape.ROUNDED_SQUARE
+            v.contains("circle") || (v.contains("round") && !v.contains("square")) -> IconShape.CIRCLE
+            v.contains("rounded") -> IconShape.ROUNDED_SQUARE
+            v.contains("square") -> IconShape.SQUARE
             v.contains("tear") -> IconShape.TEARDROP
+            v.contains("leaf") -> IconShape.LEAF
+            v.contains("pebble") -> IconShape.PEBBLE
+            v.contains("vessel") || v.contains("vase") -> IconShape.VESSEL
+            v.contains("arch") -> IconShape.ARCH
             v.contains("hex") -> IconShape.HEXAGON
+            v.contains("oct") -> IconShape.OCTAGON
+            v.contains("diamond") -> IconShape.DIAMOND
+            v.contains("shield") -> IconShape.SHIELD
             else -> null
         }
     }

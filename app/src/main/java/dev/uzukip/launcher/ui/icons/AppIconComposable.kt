@@ -10,10 +10,13 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -93,18 +96,7 @@ fun AdaptiveAppIcon(
         if (customIcon != null) {
             val bgColor = Color(customIcon.backgroundColor.toInt())
             val fgColor = if (bgColor.luminance() > 0.55f) Color(0xFF121622) else Color.White
-            val iconShape = when (appearance.shape) {
-                IconShape.CIRCLE -> CircleShape
-                IconShape.ROUNDED_SQUARE -> RoundedCornerShape(size * 0.24f)
-                IconShape.SQUIRCLE -> RoundedCornerShape(size * 0.34f)
-                IconShape.TEARDROP -> RoundedCornerShape(
-                    topStart = size * 0.5f,
-                    topEnd = size * 0.5f,
-                    bottomStart = size * 0.5f,
-                    bottomEnd = size * 0.14f
-                )
-                IconShape.HEXAGON, IconShape.FLOWER -> RoundedCornerShape(size * 0.38f)
-            }
+            val iconShape = remember(appearance.shape) { appearance.shape.toComposeShape() }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -200,5 +192,12 @@ fun AdaptiveAppIcon(
                     .border(1.5.dp, scheme.surface, CircleShape)
             )
         }
+    }
+}
+
+fun IconShape.toComposeShape(): Shape = GenericShape { shapeSize, _ ->
+    val side = minOf(shapeSize.width, shapeSize.height)
+    if (side > 0f) {
+        addPath(AdaptiveIconRenderer.buildShapePath(this@toComposeShape, side).asComposePath())
     }
 }

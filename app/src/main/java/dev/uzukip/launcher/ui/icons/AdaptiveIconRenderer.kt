@@ -283,6 +283,11 @@ object AdaptiveIconRenderer {
                 path.addRoundRect(rect, r, r, Path.Direction.CW)
             }
 
+            IconShape.SQUARE -> {
+                val r = size * 0.09f
+                path.addRoundRect(rect, r, r, Path.Direction.CW)
+            }
+
             IconShape.SQUIRCLE -> {
                 val half = size / 2f
                 val ctrl = size * 0.08f
@@ -306,19 +311,176 @@ object AdaptiveIconRenderer {
                 path.addRoundRect(rect, radii, Path.Direction.CW)
             }
 
+            IconShape.LEAF -> {
+                val big = size * 0.5f
+                val small = size * 0.12f
+                val radii = floatArrayOf(
+                    small, small,
+                    big, big,
+                    small, small,
+                    big, big
+                )
+                path.addRoundRect(rect, radii, Path.Direction.CW)
+            }
+
+            IconShape.PEBBLE -> {
+                val s = size / 100f
+                path.moveTo(50f * s, 2f * s)
+                path.cubicTo(82f * s, 2f * s, 98f * s, 22f * s, 97f * s, 52f * s)
+                path.cubicTo(96f * s, 82f * s, 74f * s, 98f * s, 45f * s, 97f * s)
+                path.cubicTo(16f * s, 96f * s, 3f * s, 76f * s, 4f * s, 48f * s)
+                path.cubicTo(5f * s, 20f * s, 22f * s, 2f * s, 50f * s, 2f * s)
+                path.close()
+            }
+
+            IconShape.VESSEL -> {
+                val s = size / 100f
+                path.moveTo(50f * s, 2f * s)
+                path.cubicTo(84f * s, 2f * s, 96f * s, 12f * s, 96f * s, 36f * s)
+                path.cubicTo(96f * s, 62f * s, 86f * s, 86f * s, 72f * s, 94f * s)
+                path.cubicTo(64f * s, 98f * s, 36f * s, 98f * s, 28f * s, 94f * s)
+                path.cubicTo(14f * s, 86f * s, 4f * s, 62f * s, 4f * s, 36f * s)
+                path.cubicTo(4f * s, 12f * s, 16f * s, 2f * s, 50f * s, 2f * s)
+                path.close()
+            }
+
+            IconShape.ARCH -> {
+                val top = size * 0.5f
+                val bottom = size * 0.16f
+                val radii = floatArrayOf(
+                    top, top,
+                    top, top,
+                    bottom, bottom,
+                    bottom, bottom
+                )
+                path.addRoundRect(rect, radii, Path.Direction.CW)
+            }
+
             IconShape.HEXAGON -> {
-                val cx = size / 2f
-                val cy = size / 2f
-                val r = min(cx, cy) * 0.96f
-                for (i in 0 until 6) {
-                    val angle = Math.toRadians((60.0 * i) - 90.0)
-                    val x = cx + (r * cos(angle)).toFloat()
-                    val y = cy + (r * sin(angle)).toFloat()
-                    if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                }
+                addRoundedPolygon(
+                    path = path,
+                    sides = 6,
+                    cx = size / 2f,
+                    cy = size / 2f,
+                    radius = size * 0.49f,
+                    startAngleDeg = -90.0,
+                    cornerBlend = 0.16f
+                )
+            }
+
+            IconShape.OCTAGON -> {
+                addRoundedPolygon(
+                    path = path,
+                    sides = 8,
+                    cx = size / 2f,
+                    cy = size / 2f,
+                    radius = size * 0.50f,
+                    startAngleDeg = -67.5,
+                    cornerBlend = 0.22f
+                )
+            }
+
+            IconShape.CLOVER -> {
+                addRosettePath(
+                    path = path,
+                    cx = size / 2f,
+                    cy = size / 2f,
+                    baseRadius = size * 0.43f,
+                    amplitude = size * 0.068f,
+                    lobes = 4,
+                    phaseRad = Math.PI / 4.0,
+                    samples = 80
+                )
+            }
+
+            IconShape.COOKIE -> {
+                addRosettePath(
+                    path = path,
+                    cx = size / 2f,
+                    cy = size / 2f,
+                    baseRadius = size * 0.455f,
+                    amplitude = size * 0.042f,
+                    lobes = 8,
+                    phaseRad = 0.0,
+                    samples = 96
+                )
+            }
+
+            IconShape.DIAMOND -> {
+                addRoundedPolygon(
+                    path = path,
+                    sides = 4,
+                    cx = size / 2f,
+                    cy = size / 2f,
+                    radius = size * 0.51f,
+                    startAngleDeg = -90.0,
+                    cornerBlend = 0.24f
+                )
+            }
+
+            IconShape.SHIELD -> {
+                val s = size / 100f
+                path.moveTo(50f * s, 3f * s)
+                path.cubicTo(78f * s, 3f * s, 94f * s, 8f * s, 94f * s, 24f * s)
+                path.cubicTo(94f * s, 58f * s, 76f * s, 84f * s, 54f * s, 96f * s)
+                path.cubicTo(51f * s, 98f * s, 49f * s, 98f * s, 46f * s, 96f * s)
+                path.cubicTo(24f * s, 84f * s, 6f * s, 58f * s, 6f * s, 24f * s)
+                path.cubicTo(6f * s, 8f * s, 22f * s, 3f * s, 50f * s, 3f * s)
                 path.close()
             }
         }
         return path
+    }
+
+    private fun addRoundedPolygon(
+        path: Path,
+        sides: Int,
+        cx: Float,
+        cy: Float,
+        radius: Float,
+        startAngleDeg: Double,
+        cornerBlend: Float
+    ) {
+        val xs = FloatArray(sides)
+        val ys = FloatArray(sides)
+        val stepDeg = 360.0 / sides
+        for (i in 0 until sides) {
+            val rad = Math.toRadians(startAngleDeg + stepDeg * i)
+            xs[i] = cx + (radius * cos(rad)).toFloat()
+            ys[i] = cy + (radius * sin(rad)).toFloat()
+        }
+        for (i in 0 until sides) {
+            val prev = (i - 1 + sides) % sides
+            val next = (i + 1) % sides
+            val vx = xs[i]
+            val vy = ys[i]
+            val startX = vx + (xs[prev] - vx) * cornerBlend
+            val startY = vy + (ys[prev] - vy) * cornerBlend
+            val endX = vx + (xs[next] - vx) * cornerBlend
+            val endY = vy + (ys[next] - vy) * cornerBlend
+            if (i == 0) path.moveTo(startX, startY) else path.lineTo(startX, startY)
+            path.quadTo(vx, vy, endX, endY)
+        }
+        path.close()
+    }
+
+    private fun addRosettePath(
+        path: Path,
+        cx: Float,
+        cy: Float,
+        baseRadius: Float,
+        amplitude: Float,
+        lobes: Int,
+        phaseRad: Double,
+        samples: Int
+    ) {
+        for (i in 0 until samples) {
+            val theta = (2.0 * Math.PI * i) / samples
+            val r = baseRadius + amplitude * cos(lobes * (theta - phaseRad)).toFloat()
+            val x = cx + (r * cos(theta)).toFloat()
+            val y = cy + (r * sin(theta)).toFloat()
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
     }
 }

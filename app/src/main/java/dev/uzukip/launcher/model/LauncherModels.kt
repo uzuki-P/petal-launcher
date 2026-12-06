@@ -67,8 +67,18 @@ enum class IconShape(val label: String) {
     SQUIRCLE("Squircle"),
     CIRCLE("Circle"),
     ROUNDED_SQUARE("Rounded"),
+    SQUARE("Square"),
     TEARDROP("Teardrop"),
-    HEXAGON("Hexagon")
+    LEAF("Leaf"),
+    PEBBLE("Pebble"),
+    VESSEL("Vessel"),
+    ARCH("Arch"),
+    HEXAGON("Hexagon"),
+    OCTAGON("Octagon"),
+    CLOVER("Clover"),
+    COOKIE("Cookie"),
+    DIAMOND("Diamond"),
+    SHIELD("Shield")
 }
 
 @Serializable

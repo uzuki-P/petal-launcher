@@ -155,6 +155,7 @@ import dev.uzukip.launcher.ui.components.verticalScrollEdgeShadows
 import dev.uzukip.launcher.ui.hidden.VaultKeyField
 import dev.uzukip.launcher.ui.hidden.vaultKeyValidation
 import dev.uzukip.launcher.ui.icons.AdaptiveAppIcon
+import dev.uzukip.launcher.ui.icons.toComposeShape
 import dev.uzukip.launcher.ui.icons.LauncherIconGlyphs
 import dev.uzukip.launcher.ui.theme.GlassColors
 import dev.uzukip.launcher.ui.theme.launcherSurface
@@ -986,9 +987,23 @@ private fun IconAppearanceControls(
     SettingsCard("Icon Shape") {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (shape in IconShape.entries) {
+                val selected = appearance.shape == shape
+                val badgeShape = remember(shape) { shape.toComposeShape() }
+                val badgeColor = if (selected) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
                 FilterChip(
-                    selected = appearance.shape == shape,
+                    selected = selected,
                     onClick = { onUpdateIconAppearance { it.copy(shape = shape) } },
+                    leadingIcon = {
+                        Box(
+                            modifier = Modifier
+                                .size(14.dp)
+                                .background(badgeColor, badgeShape)
+                        )
+                    },
                     label = { Text(shape.label) }
                 )
             }
