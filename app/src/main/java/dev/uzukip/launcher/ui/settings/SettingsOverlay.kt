@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AutoAwesomeMosaic
 import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Call
@@ -59,6 +60,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Public
@@ -82,6 +84,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -116,6 +119,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -152,6 +156,9 @@ import dev.uzukip.launcher.model.ThemeMode
 import dev.uzukip.launcher.model.VibrationStrength
 import dev.uzukip.launcher.platform.NotificationBadgeStore
 import dev.uzukip.launcher.ui.LauncherUiState
+import dev.uzukip.launcher.ui.components.SmartPickerActionRow
+import dev.uzukip.launcher.ui.components.SmartPickerDialog
+import dev.uzukip.launcher.ui.components.SmartPickerSectionHeader
 import dev.uzukip.launcher.ui.components.verticalScrollEdgeShadows
 import dev.uzukip.launcher.ui.hidden.VaultKeyField
 import dev.uzukip.launcher.ui.hidden.vaultKeyValidation
@@ -752,21 +759,27 @@ private fun GlobalAppearanceSettings(
         )
     )
 
-    SettingsCard("Theme Mode") {
-        SettingsSegments(ThemeMode.entries, settings.themeMode, ThemeMode::label) { mode ->
-            onUpdateSettings { it.copy(themeMode = mode) }
-        }
+    SettingsCard("Theme") {
+        SettingsChoiceRow(
+            title = "Theme mode",
+            choices = ThemeMode.entries,
+            selected = settings.themeMode,
+            label = ThemeMode::label,
+            onSelect = { mode -> onUpdateSettings { it.copy(themeMode = mode) } }
+        )
+        SettingsChoiceRow(
+            title = "Launcher aesthetic",
+            choices = SurfaceStyle.entries,
+            selected = settings.surfaceStyle,
+            label = SurfaceStyle::label,
+            onSelect = { style -> onUpdateSettings { it.copy(surfaceStyle = style) } }
+        )
         SettingsToggle(
             label = "AMOLED pure black",
             checked = settings.amoledBlack,
             subtitle = "Use true #000000 surfaces in dark mode"
         ) { enabled ->
             onUpdateSettings { it.copy(amoledBlack = enabled) }
-        }
-    }
-    SettingsCard("Launcher Aesthetic") {
-        SettingsSegments(SurfaceStyle.entries, settings.surfaceStyle, SurfaceStyle::label) { style ->
-            onUpdateSettings { it.copy(surfaceStyle = style) }
         }
     }
     SettingsCard("Custom Theme Color Editor") {
@@ -818,11 +831,15 @@ private fun GlobalAppearanceSettings(
         }
     }
 
-    SettingsCard("Color Source") {
+    SettingsCard("Colors") {
         val sources = ColorSource.entries.filter { supportsWallpaperColors || it != ColorSource.WALLPAPER }
-        SettingsSegments(sources, source, ColorSource::label) { next ->
-            onUpdateSettings { it.copy(colorSource = next) }
-        }
+        SettingsChoiceRow(
+            title = "Color source",
+            choices = sources,
+            selected = source,
+            label = ColorSource::label,
+            onSelect = { next -> onUpdateSettings { it.copy(colorSource = next) } }
+        )
         if (source == ColorSource.CUSTOM) {
             ColorSwatches(GlassColors.PresetThemeSeeds, settings.seedArgb) { argb ->
                 seedHex = rgbHex(argb)
@@ -858,24 +875,18 @@ private fun GlobalAppearanceSettings(
     }
     if (supportsVibration) {
         SettingsCard("Vibration & Haptics") {
-            Text(
-                "Used for long-pressing icons, folders, dock slots, widgets, and opening the vault.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (strength in VibrationStrength.entries) {
-                    FilterChip(
-                        selected = settings.vibrationStrength == strength,
-                        onClick = {
-                            val next = settings.copy(vibrationStrength = strength)
-                            onUpdateSettings { it.copy(vibrationStrength = strength) }
-                            onVibrationPreview(next.vibrationMs, next.vibrationAmplitude)
-                        },
-                        label = { Text(strength.label) }
-                    )
+            SettingsChoiceRow(
+                title = "Vibration strength",
+                choices = VibrationStrength.entries,
+                selected = settings.vibrationStrength,
+                label = VibrationStrength::label,
+                subtitle = "${settings.vibrationStrength.label} (${settings.vibrationMs} ms)",
+                onSelect = { strength ->
+                    val next = settings.copy(vibrationStrength = strength)
+                    onUpdateSettings { it.copy(vibrationStrength = strength) }
+                    onVibrationPreview(next.vibrationMs, next.vibrationAmplitude)
                 }
-            }
+            )
             if (settings.vibrationStrength == VibrationStrength.CUSTOM) {
                 var durationMs by remember(settings.customVibrationMs) {
                     mutableIntStateOf(settings.customVibrationMs.coerceIn(1, 250))
@@ -908,14 +919,6 @@ private fun GlobalAppearanceSettings(
                             onVibrationPreview(settings.vibrationMs, amp)
                         }
                     ) { amplitude = it.roundToInt() }
-                }
-            }
-            if (settings.vibrationStrength != VibrationStrength.OFF) {
-                OutlinedButton(
-                    onClick = { onVibrationPreview(settings.vibrationMs, settings.vibrationAmplitude) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Test Vibration (${settings.vibrationMs} ms)")
                 }
             }
         }
@@ -962,27 +965,25 @@ private fun GlobalAppearanceSettings(
         }
     }
     SettingsCard("Screen & Status Bar") {
-        Text("Status bar visibility", style = MaterialTheme.typography.bodyLarge)
         val effectiveVis = if (settings.statusBarVisibility == StatusBarVisibility.HIDDEN) {
             StatusBarVisibility.HIDDEN
         } else {
             StatusBarVisibility.VISIBLE
         }
-        SettingsSegments(
-            listOf(StatusBarVisibility.VISIBLE, StatusBarVisibility.HIDDEN),
-            effectiveVis,
-            StatusBarVisibility::label
-        ) { vis ->
-            onUpdateSettings { it.copy(statusBarVisibility = vis) }
-        }
-        Text("Status bar icons", style = MaterialTheme.typography.bodyLarge)
-        SettingsSegments(
-            StatusBarIconStyle.entries,
-            settings.statusBarIconStyle,
-            StatusBarIconStyle::label
-        ) { iconStyle ->
-            onUpdateSettings { it.copy(statusBarIconStyle = iconStyle) }
-        }
+        SettingsChoiceRow(
+            title = "Status bar visibility",
+            choices = listOf(StatusBarVisibility.VISIBLE, StatusBarVisibility.HIDDEN),
+            selected = effectiveVis,
+            label = StatusBarVisibility::label,
+            onSelect = { vis -> onUpdateSettings { it.copy(statusBarVisibility = vis) } }
+        )
+        SettingsChoiceRow(
+            title = "Status bar icons",
+            choices = StatusBarIconStyle.entries,
+            selected = settings.statusBarIconStyle,
+            label = StatusBarIconStyle::label,
+            onSelect = { iconStyle -> onUpdateSettings { it.copy(statusBarIconStyle = iconStyle) } }
+        )
         SettingsToggle(
             label = "Lock portrait orientation",
             checked = settings.lockPortrait
@@ -1099,10 +1100,13 @@ private fun HomeScreenSettings(
         )
     )
     SettingsCard("Dock") {
-        Text("Dock columns", style = MaterialTheme.typography.bodyLarge)
-        SettingsSegments((4..7).toList(), settings.dockColumns.coerceIn(4, 7), Int::toString) { cols ->
-            onUpdateSettings { it.copy(dockColumns = cols) }
-        }
+        SettingsChoiceRow(
+            title = "Dock columns",
+            choices = (4..7).toList(),
+            selected = settings.dockColumns.coerceIn(4, 7),
+            label = { "$it columns" },
+            onSelect = { cols -> onUpdateSettings { it.copy(dockColumns = cols) } }
+        )
         SettingsSlider(
             label = "Dock icon size",
             value = dockIconSize.toFloat(),
@@ -1159,7 +1163,13 @@ private fun HomeScreenSettings(
     }
 }
 
-private enum class GestureAppTarget { DOUBLE_TAP, SWIPE_UP, SWIPE_DOWN, SWIPE_LEFT, SWIPE_RIGHT }
+private enum class GestureAppTarget(val title: String) {
+    DOUBLE_TAP("Double tap"),
+    SWIPE_UP("Swipe up"),
+    SWIPE_DOWN("Swipe down"),
+    SWIPE_LEFT("Swipe left"),
+    SWIPE_RIGHT("Swipe right")
+}
 
 @Composable
 private fun GestureSettings(
@@ -1168,74 +1178,76 @@ private fun GestureSettings(
     onUpdateSettings: ((LauncherSettings) -> LauncherSettings) -> Unit
 ) {
     val settings = uiState.settings
-    var pickingAppFor by remember { mutableStateOf<GestureAppTarget?>(null) }
+    val scheme = MaterialTheme.colorScheme
+    var activeTarget by remember { mutableStateOf<GestureAppTarget?>(null) }
 
     @Composable
-    fun GestureSlotControl(
-        label: String,
+    fun GesturePreferenceRow(
+        title: String,
         action: GestureAction,
         appPackage: String?,
-        target: GestureAppTarget,
-        onActionChange: (GestureAction) -> Unit
+        target: GestureAppTarget
     ) {
-        GestureSelector(label, action) { next ->
-            onActionChange(next)
-            if (next == GestureAction.OPEN_APP && appPackage == null) {
-                pickingAppFor = target
+        val summary = gestureSummary(action, appPackage, uiState)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(role = Role.Button) { activeTarget = target }
+                .padding(vertical = 10.dp, horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface)
+                Text(summary, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
             }
-        }
-        if (action == GestureAction.OPEN_APP) {
-            val selectedApp = uiState.resolveApp(appPackage)
-            OutlinedButton(
-                onClick = { pickingAppFor = target },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = selectedApp?.let { "App: ${it.label}" } ?: "Choose app to open",
-                    modifier = Modifier.weight(1f)
-                )
-                Icon(Icons.AutoMirrored.Rounded.ArrowForwardIos, contentDescription = null, modifier = Modifier.size(14.dp))
-            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowForwardIos,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+                tint = scheme.onSurfaceVariant.copy(alpha = 0.65f)
+            )
         }
     }
 
     SettingsCard("Double tap") {
-        GestureSlotControl(
-            label = "Home double tap",
+        GesturePreferenceRow(
+            title = "Home double tap",
             action = settings.doubleTapAction,
             appPackage = settings.doubleTapAppPackage,
             target = GestureAppTarget.DOUBLE_TAP
-        ) { next -> onUpdateSettings { it.copy(doubleTapAction = next) } }
+        )
     }
 
     SettingsCard("Single-finger swipes") {
-        GestureSlotControl(
-            label = "Swipe up on home",
+        GesturePreferenceRow(
+            title = "Swipe up",
             action = settings.swipeUpAction,
             appPackage = settings.swipeUpAppPackage,
             target = GestureAppTarget.SWIPE_UP
-        ) { next -> onUpdateSettings { it.copy(swipeUpAction = next) } }
-        GestureSlotControl(
-            label = "Swipe down on home",
+        )
+        GesturePreferenceRow(
+            title = "Swipe down",
             action = settings.swipeDownAction,
             appPackage = settings.swipeDownAppPackage,
             target = GestureAppTarget.SWIPE_DOWN
-        ) { next -> onUpdateSettings { it.copy(swipeDownAction = next) } }
-        GestureSlotControl(
-            label = "Swipe left on home",
+        )
+        GesturePreferenceRow(
+            title = "Swipe left",
             action = settings.swipeLeftAction,
             appPackage = settings.swipeLeftAppPackage,
             target = GestureAppTarget.SWIPE_LEFT
-        ) { next -> onUpdateSettings { it.copy(swipeLeftAction = next) } }
-        GestureSlotControl(
-            label = "Swipe right on home",
+        )
+        GesturePreferenceRow(
+            title = "Swipe right",
             action = settings.swipeRightAction,
             appPackage = settings.swipeRightAppPackage,
             target = GestureAppTarget.SWIPE_RIGHT
-        ) { next -> onUpdateSettings { it.copy(swipeRightAction = next) } }
+        )
     }
 
-    pickingAppFor?.let { target ->
+    activeTarget?.let { target ->
         val hiddenPkgs = remember(uiState.hiddenApps) {
             uiState.hiddenApps.map { it.packageName }.toSet()
         }
@@ -1244,18 +1256,40 @@ private fun GestureSettings(
                 .filterNot { it.packageName in hiddenPkgs }
                 .sortedBy { it.label.lowercase() }
         }
-        GestureAppPickerDialog(
+        val currentAction = when (target) {
+            GestureAppTarget.DOUBLE_TAP -> settings.doubleTapAction
+            GestureAppTarget.SWIPE_UP -> settings.swipeUpAction
+            GestureAppTarget.SWIPE_DOWN -> settings.swipeDownAction
+            GestureAppTarget.SWIPE_LEFT -> settings.swipeLeftAction
+            GestureAppTarget.SWIPE_RIGHT -> settings.swipeRightAction
+        }
+        val currentPkg = when (target) {
+            GestureAppTarget.DOUBLE_TAP -> settings.doubleTapAppPackage
+            GestureAppTarget.SWIPE_UP -> settings.swipeUpAppPackage
+            GestureAppTarget.SWIPE_DOWN -> settings.swipeDownAppPackage
+            GestureAppTarget.SWIPE_LEFT -> settings.swipeLeftAppPackage
+            GestureAppTarget.SWIPE_RIGHT -> settings.swipeRightAppPackage
+        }
+        SmartGesturePickerDialog(
+            title = target.title,
+            currentAction = currentAction,
+            selectedPackage = currentPkg,
             apps = visibleGestureApps,
-            selectedPackage = when (target) {
-                GestureAppTarget.DOUBLE_TAP -> settings.doubleTapAppPackage
-                GestureAppTarget.SWIPE_UP -> settings.swipeUpAppPackage
-                GestureAppTarget.SWIPE_DOWN -> settings.swipeDownAppPackage
-                GestureAppTarget.SWIPE_LEFT -> settings.swipeLeftAppPackage
-                GestureAppTarget.SWIPE_RIGHT -> settings.swipeRightAppPackage
-            },
             appRepository = appRepository,
             settings = settings,
-            onDismiss = { pickingAppFor = null },
+            onDismiss = { activeTarget = null },
+            onSelectAction = { action ->
+                onUpdateSettings { current ->
+                    when (target) {
+                        GestureAppTarget.DOUBLE_TAP -> current.copy(doubleTapAction = action)
+                        GestureAppTarget.SWIPE_UP -> current.copy(swipeUpAction = action)
+                        GestureAppTarget.SWIPE_DOWN -> current.copy(swipeDownAction = action)
+                        GestureAppTarget.SWIPE_LEFT -> current.copy(swipeLeftAction = action)
+                        GestureAppTarget.SWIPE_RIGHT -> current.copy(swipeRightAction = action)
+                    }
+                }
+                activeTarget = null
+            },
             onSelectApp = { app ->
                 onUpdateSettings { current ->
                     when (target) {
@@ -1281,96 +1315,116 @@ private fun GestureSettings(
                         )
                     }
                 }
-                pickingAppFor = null
+                activeTarget = null
             }
         )
     }
 }
 
 @Composable
-private fun GestureAppPickerDialog(
-    apps: List<AppInfo>,
+private fun SmartGesturePickerDialog(
+    title: String,
+    currentAction: GestureAction,
     selectedPackage: String?,
+    apps: List<AppInfo>,
     appRepository: AppRepository,
     settings: LauncherSettings,
     onDismiss: () -> Unit,
+    onSelectAction: (GestureAction) -> Unit,
     onSelectApp: (AppInfo) -> Unit
 ) {
+    val scheme = MaterialTheme.colorScheme
+    var tabIndex by remember { mutableIntStateOf(if (currentAction == GestureAction.OPEN_APP) 1 else 0) }
     var query by remember { mutableStateOf("") }
-    val filtered = remember(apps, query) {
-        val q = query.trim().lowercase()
+    val q = query.trim().lowercase()
+
+    val systemActions = listOf(
+        Triple(GestureAction.EXPAND_NOTIFICATIONS, "Show notifications panel", Icons.Rounded.Notifications),
+        Triple(GestureAction.OPEN_SETTINGS, "Launcher Settings", Icons.Rounded.Settings),
+        Triple(GestureAction.NONE, "None", Icons.Rounded.Block)
+    ).filter { (_, label, _) -> q.isEmpty() || label.lowercase().contains(q) }
+
+    val navActions = listOf(
+        Triple(GestureAction.OPEN_DRAWER, "App page", Icons.Rounded.Apps),
+        Triple(GestureAction.OPEN_SEARCH, "Quick search", Icons.Rounded.Search)
+    ).filter { (_, label, _) -> q.isEmpty() || label.lowercase().contains(q) }
+
+    val filteredApps = remember(apps, q) {
         if (q.isEmpty()) apps else apps.filter {
             it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q)
         }
     }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Choose app") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text("Search apps") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                val gesturePickerListState = rememberLazyListState()
-                LazyColumn(
-                    state = gesturePickerListState,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 320.dp)
-                        .verticalScrollEdgeShadows(gesturePickerListState),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    items(filtered, key = { it.componentKey }) { app ->
-                        val isSelected = app.packageName == selectedPackage
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(
-                                    if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                                    else Color.Transparent
-                                )
-                                .clickable { onSelectApp(app) }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            AdaptiveAppIcon(
-                                app = app,
-                                appRepository = appRepository,
-                                appearance = settings.iconAppearance,
-                                size = 34.dp
-                            )
-                            Text(
-                                text = app.label,
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (isSelected) {
-                                Icon(
-                                    Icons.Rounded.Check,
-                                    contentDescription = "Selected",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
+
+    SmartPickerDialog(
+        title = title,
+        query = query,
+        onQueryChange = { query = it },
+        onDismiss = onDismiss,
+        tabs = listOf("Actions", "Apps"),
+        selectedTab = tabIndex,
+        onSelectTab = { tabIndex = it }
+    ) {
+        if (tabIndex == 0) {
+            if (systemActions.isNotEmpty()) {
+                item { SmartPickerSectionHeader("System") }
+                systemActions.forEach { (action, label, icon) ->
+                    item(key = "sys_${action.name}") {
+                        SmartPickerActionRow(
+                            icon = icon,
+                            label = label,
+                            selected = currentAction == action,
+                            onClick = { onSelectAction(action) }
+                        )
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
+            if (navActions.isNotEmpty()) {
+                item { SmartPickerSectionHeader("Navigation") }
+                navActions.forEach { (action, label, icon) ->
+                    item(key = "nav_${action.name}") {
+                        SmartPickerActionRow(
+                            icon = icon,
+                            label = label,
+                            selected = currentAction == action,
+                            onClick = { onSelectAction(action) }
+                        )
+                    }
+                }
+            }
+        } else {
+            item { SmartPickerSectionHeader("Apps") }
+            items(filteredApps, key = { it.componentKey }) { app ->
+                val isSelected = currentAction == GestureAction.OPEN_APP && app.packageName == selectedPackage
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button) { onSelectApp(app) }
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    AdaptiveAppIcon(
+                        app = app,
+                        appRepository = appRepository,
+                        appearance = settings.iconAppearance,
+                        size = 40.dp,
+                        modifier = Modifier.clearAndSetSemantics {}
+                    )
+                    Text(
+                        text = app.label,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (isSelected) scheme.primary else scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (isSelected) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, tint = scheme.primary)
+                    }
+                }
             }
         }
-    )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1397,10 +1451,13 @@ private fun DrawerSettings(
     )
 
     SettingsCard("Grid & Labels") {
-        Text("Grid columns", style = MaterialTheme.typography.bodyLarge)
-        SettingsSegments((4..6).toList(), settings.drawerColumns, Int::toString) { columns ->
-            onUpdateSettings { it.copy(drawerColumns = columns) }
-        }
+        SettingsChoiceRow(
+            title = "Grid columns",
+            choices = (4..6).toList(),
+            selected = settings.drawerColumns,
+            label = { "$it columns" },
+            onSelect = { columns -> onUpdateSettings { it.copy(drawerColumns = columns) } }
+        )
         SettingsSlider(
             label = "Icon size",
             value = drawerIconSize.toFloat(),
@@ -1461,30 +1518,27 @@ private fun DrawerSettings(
         }
     }
     SettingsCard("Folders") {
-        Text("Folder dialog style", style = MaterialTheme.typography.bodyLarge)
-        SettingsSegments(
-            FolderDialogStyle.entries,
-            settings.folderDialogStyle,
-            FolderDialogStyle::label
-        ) { style ->
-            onUpdateSettings { it.copy(folderDialogStyle = style) }
-        }
-        Text("Folder icon preview", style = MaterialTheme.typography.bodyLarge)
-        SettingsSegments(
-            FolderPreviewStyle.entries,
-            settings.folderPreviewStyle,
-            FolderPreviewStyle::label
-        ) { style ->
-            onUpdateSettings { it.copy(folderPreviewStyle = style) }
-        }
-        Text("Folder icon background", style = MaterialTheme.typography.bodyLarge)
-        SettingsSegments(
-            FolderBackgroundMode.entries,
-            settings.folderBackgroundMode,
-            FolderBackgroundMode::label
-        ) { mode ->
-            onUpdateSettings { it.copy(folderBackgroundMode = mode) }
-        }
+        SettingsChoiceRow(
+            title = "Folder dialog style",
+            choices = FolderDialogStyle.entries,
+            selected = settings.folderDialogStyle,
+            label = FolderDialogStyle::label,
+            onSelect = { style -> onUpdateSettings { it.copy(folderDialogStyle = style) } }
+        )
+        SettingsChoiceRow(
+            title = "Folder icon preview",
+            choices = FolderPreviewStyle.entries,
+            selected = settings.folderPreviewStyle,
+            label = FolderPreviewStyle::label,
+            onSelect = { style -> onUpdateSettings { it.copy(folderPreviewStyle = style) } }
+        )
+        SettingsChoiceRow(
+            title = "Folder icon background",
+            choices = FolderBackgroundMode.entries,
+            selected = settings.folderBackgroundMode,
+            label = FolderBackgroundMode::label,
+            onSelect = { mode -> onUpdateSettings { it.copy(folderBackgroundMode = mode) } }
+        )
     }
     SettingsCard("Categories") {
         SettingsToggle(
@@ -1495,14 +1549,13 @@ private fun DrawerSettings(
             onUpdateSettings { it.copy(showCategoryBar = enabled) }
         }
         if (settings.showCategoryBar) {
-            Text("Category bar position", style = MaterialTheme.typography.bodyLarge)
-            SettingsSegments(
-                CategoryBarPosition.entries,
-                settings.categoryBarPosition,
-                CategoryBarPosition::label
-            ) { pos ->
-                onUpdateSettings { it.copy(categoryBarPosition = pos) }
-            }
+            SettingsChoiceRow(
+                title = "Category bar position",
+                choices = CategoryBarPosition.entries,
+                selected = settings.categoryBarPosition,
+                label = CategoryBarPosition::label,
+                onSelect = { pos -> onUpdateSettings { it.copy(categoryBarPosition = pos) } }
+            )
             SettingsToggle(
                 label = "Show category labels",
                 checked = settings.showCategoryLabels,
@@ -2368,23 +2421,71 @@ private fun SettingsCard(
 }
 
 @Composable
-private fun <T> SettingsSegments(
+private fun <T> SettingsChoiceRow(
+    title: String,
     choices: List<T>,
     selected: T,
     label: (T) -> String,
+    subtitle: String = label(selected),
     onSelect: (T) -> Unit
 ) {
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        choices.forEachIndexed { index, choice ->
-            SegmentedButton(
-                shape = SegmentedButtonDefaults.itemShape(index, choices.size),
-                selected = choice == selected,
-                onClick = { onSelect(choice) },
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
-            ) {
-                Text(label(choice), textAlign = TextAlign.Center)
-            }
+    var open by remember { mutableStateOf(false) }
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(role = Role.Button) { open = true }
+            .padding(vertical = 8.dp, horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
         }
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.ArrowForwardIos,
+            contentDescription = null,
+            modifier = Modifier.size(14.dp),
+            tint = scheme.onSurfaceVariant.copy(alpha = 0.65f)
+        )
+    }
+    if (open) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text(title) },
+            containerColor = scheme.surfaceContainerHigh,
+            text = {
+                Column(modifier = Modifier.selectableGroup()) {
+                    choices.forEach { choice ->
+                        val isSelected = choice == selected
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .selectable(selected = isSelected, role = Role.RadioButton) {
+                                    open = false
+                                    onSelect(choice)
+                                }
+                                .padding(vertical = 10.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            RadioButton(selected = isSelected, onClick = null)
+                            Text(
+                                text = label(choice),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (isSelected) scheme.primary else scheme.onSurface
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { open = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 

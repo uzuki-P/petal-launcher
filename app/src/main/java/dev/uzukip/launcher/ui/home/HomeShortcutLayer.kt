@@ -89,6 +89,8 @@ import dev.uzukip.launcher.model.HomeShortcutItem
 import dev.uzukip.launcher.model.HomeWidgetItem
 import dev.uzukip.launcher.model.LauncherSettings
 import dev.uzukip.launcher.platform.NotificationBadgeStore
+import dev.uzukip.launcher.ui.components.SmartPickerDialog
+import dev.uzukip.launcher.ui.components.SmartPickerSectionHeader
 import dev.uzukip.launcher.ui.components.verticalScrollEdgeShadows
 import dev.uzukip.launcher.ui.icons.AdaptiveAppIcon
 import dev.uzukip.launcher.ui.theme.GlassColors
@@ -520,141 +522,98 @@ fun HomeShortcutPickerSheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = scheme.surfaceContainerLow,
-        contentColor = scheme.onSurface
+    SmartPickerDialog(
+        title = "Add Shortcut",
+        query = query,
+        onQueryChange = { query = it },
+        onDismiss = onDismiss,
+        tabs = listOf("Apps", "Shortcuts"),
+        selectedTab = tabIndex,
+        onSelectTab = { tabIndex = it },
+        searchPlaceholder = if (tabIndex == 0) "Search apps" else "Search shortcuts"
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.92f)
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = "Add Shortcut",
-                style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.padding(horizontal = 4.dp)
-            )
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                val tabs = listOf("Apps", "App Shortcuts")
-                tabs.forEachIndexed { index, label ->
-                    SegmentedButton(
-                        selected = tabIndex == index,
-                        onClick = { tabIndex = index },
-                        shape = SegmentedButtonDefaults.itemShape(index = index, count = tabs.size),
-                        label = { Text(label) }
+        if (tabIndex == 0) {
+            if (filteredApps.isEmpty()) {
+                item {
+                    Text(
+                        text = "No matching apps.",
+                        color = scheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
                     )
                 }
-            }
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text(if (tabIndex == 0) "Search apps" else "Search shortcuts") },
-                singleLine = true,
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                trailingIcon = if (query.isNotEmpty()) {
-                    {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Clear search")
-                        }
-                    }
-                } else {
-                    null
-                },
-                shape = RoundedCornerShape(24.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            val listState = rememberLazyListState()
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .verticalScrollEdgeShadows(listState),
-                contentPadding = PaddingValues(vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (tabIndex == 0) {
-                    items(filteredApps, key = { it.componentKey }) { app ->
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = scheme.surfaceContainerHigh,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
-                                .clickable(role = Role.Button) {
-                                    onDismiss()
-                                    onPickApp(app)
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                AdaptiveAppIcon(
-                                    app = app,
-                                    appRepository = appRepository,
-                                    appearance = settings.iconAppearance,
-                                    size = 40.dp,
-                                    modifier = Modifier.clearAndSetSemantics {}
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = app.label,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = app.category.label,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = scheme.onSurfaceVariant
-                                    )
-                                }
+            } else {
+                item { SmartPickerSectionHeader("Apps") }
+                items(filteredApps, key = { it.componentKey }) { app ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(role = Role.Button) {
+                                onDismiss()
+                                onPickApp(app)
                             }
-                        }
-                    }
-                } else {
-                    if (filteredShortcuts.isEmpty()) {
-                        item {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(120.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "No app shortcuts available. Set Petal Launcher as default launcher to access app shortcuts.",
-                                    color = scheme.onSurfaceVariant,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(horizontal = 16.dp)
-                                )
-                            }
-                        }
-                    } else {
-                        items(
-                            items = filteredShortcuts,
-                            key = { "${it.second.packageName}/${it.second.id}" }
-                        ) { (app, shortcut) ->
-                            ShortcutPickerRow(
-                                app = app,
-                                shortcut = shortcut,
-                                appRepository = appRepository,
-                                onClick = {
-                                    onDismiss()
-                                    onPickShortcut(shortcut)
-                                }
+                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        AdaptiveAppIcon(
+                            app = app,
+                            appRepository = appRepository,
+                            appearance = settings.iconAppearance,
+                            size = 40.dp,
+                            modifier = Modifier.clearAndSetSemantics {}
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = app.label,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = scheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = app.category.label,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant
                             )
                         }
+                    }
+                }
+            }
+        } else {
+            if (filteredShortcuts.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(120.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No app shortcuts available. Set Petal Launcher as default launcher to access app shortcuts.",
+                            color = scheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 20.dp)
+                        )
+                    }
+                }
+            } else {
+                item { SmartPickerSectionHeader("Shortcuts") }
+                items(
+                    items = filteredShortcuts,
+                    key = { "${it.second.packageName}/${it.second.id}" }
+                ) { (app, shortcut) ->
+                    Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp)) {
+                        ShortcutPickerRow(
+                            app = app,
+                            shortcut = shortcut,
+                            appRepository = appRepository,
+                            onClick = {
+                                onDismiss()
+                                onPickShortcut(shortcut)
+                            }
+                        )
                     }
                 }
             }

@@ -35,18 +35,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -88,6 +92,8 @@ import dev.uzukip.launcher.model.SettingsRoute
 import dev.uzukip.launcher.platform.NotificationBadgeStore
 import dev.uzukip.launcher.ui.LauncherUiState
 import dev.uzukip.launcher.ui.components.AppActionDialog
+import dev.uzukip.launcher.ui.components.SmartPickerDialog
+import dev.uzukip.launcher.ui.components.SmartPickerSectionHeader
 import dev.uzukip.launcher.ui.components.verticalScrollEdgeShadows
 import dev.uzukip.launcher.ui.drawer.AddAppsToFolderDialog
 import dev.uzukip.launcher.ui.drawer.DrawerDragMath
@@ -529,34 +535,162 @@ fun HomeScreen(
     }
 
     if (showHomeMenu) {
+        val scheme = MaterialTheme.colorScheme
         HomeBottomSheet(onDismiss = { showHomeMenu = false }) {
-            val actions = listOf(
-                Triple("Add Shortcut", Icons.Rounded.AddToHomeScreen) { showShortcutPicker = true },
-                Triple("Add Folder", Icons.Rounded.CreateNewFolder) { creatingHomeFolder = true },
-                Triple("Add Widget", Icons.Rounded.Widgets) { showWidgetPicker = true },
-                Triple("Wallpaper", Icons.Rounded.Wallpaper, onOpenWallpaper),
-                Triple("Global appearance", Icons.Rounded.Palette) { onOpenSettingsRoute(SettingsRoute.APPEARANCE) },
-                Triple("Home screen", Icons.Rounded.Home) { onOpenSettingsRoute(SettingsRoute.HOME_SCREEN) },
-                Triple("App Drawer", Icons.Rounded.Apps, onOpenDrawer),
-                Triple("Launcher Settings", Icons.Rounded.Tune, onOpenSettings),
-                Triple("Default Launcher", Icons.Rounded.Home, onOpenDefaultLauncherSettings)
-            )
-            val menuListState = rememberLazyListState()
-            LazyColumn(
-                state = menuListState,
-                contentPadding = PaddingValues(vertical = 8.dp),
-                modifier = Modifier.verticalScrollEdgeShadows(menuListState)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp)
             ) {
-                items(actions) { (label, icon, action) ->
-                    ListItem(
-                        headlineContent = { Text(label) },
-                        leadingContent = { Icon(icon, contentDescription = null) },
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        modifier = Modifier.clickable(role = Role.Button) {
-                            showHomeMenu = false
-                            action()
-                        }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Home screen",
+                        style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.weight(1f)
                     )
+                    Surface(
+                        onClick = {
+                            showHomeMenu = false
+                            onOpenSettings()
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        color = scheme.surfaceContainerHighest
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ExpandLess,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = scheme.onSurface
+                            )
+                            Text(
+                                text = "Launcher Settings",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = scheme.onSurface
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    onClick = {
+                        showHomeMenu = false
+                        onOpenDefaultLauncherSettings()
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    color = scheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Set Petal Launcher as default home",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                val quickActions = listOf(
+                    Triple("Add Shortcut", Icons.Rounded.AddToHomeScreen) { showShortcutPicker = true },
+                    Triple("Add Folder", Icons.Rounded.CreateNewFolder) { creatingHomeFolder = true },
+                    Triple("Add Widget", Icons.Rounded.Widgets) { showWidgetPicker = true },
+                    Triple("App Drawer", Icons.Rounded.Apps, onOpenDrawer)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    quickActions.forEach { (label, icon, action) ->
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(role = Role.Button) {
+                                    showHomeMenu = false
+                                    action()
+                                }
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = scheme.primary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(
+                    color = scheme.outlineVariant.copy(alpha = 0.35f),
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                )
+
+                val settingsLinks = listOf(
+                    Triple("Wallpaper", Icons.Rounded.Wallpaper, Color(0xFF4ADE80)) to onOpenWallpaper,
+                    Triple("Global appearance", Icons.Rounded.Palette, Color(0xFFFBBF24)) to { onOpenSettingsRoute(SettingsRoute.APPEARANCE) },
+                    Triple("Home settings", Icons.Rounded.Home, Color(0xFF60A5FA)) to { onOpenSettingsRoute(SettingsRoute.HOME_SCREEN) },
+                    Triple("All settings", Icons.Rounded.Tune, scheme.primary) to onOpenSettings
+                )
+                settingsLinks.forEach { (meta, action) ->
+                    val (label, icon, tint) = meta
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(role = Role.Button) {
+                                showHomeMenu = false
+                                action()
+                            }
+                            .padding(horizontal = 22.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(18.dp)
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = tint,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = scheme.onSurface
+                        )
+                    }
                 }
             }
         }
@@ -904,54 +1038,73 @@ private fun DockAppPicker(
     onDismiss: () -> Unit,
     onAssign: (String?) -> Unit
 ) {
-    HomeBottomSheet(onDismiss = onDismiss, fullHeight = true) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Choose a dock app",
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.titleMedium
-            )
-            if (assignedPackage != null) {
+    val scheme = MaterialTheme.colorScheme
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(apps, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) apps else apps.filter {
+            it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q)
+        }
+    }
+
+    SmartPickerDialog(
+        title = "Choose a dock app",
+        query = query,
+        onQueryChange = { query = it },
+        onDismiss = onDismiss,
+        searchPlaceholder = "Search apps",
+        trailingHeaderAction = if (assignedPackage != null) {
+            {
                 TextButton(onClick = { onAssign(null) }) { Text("Clear slot") }
             }
+        } else {
+            null
         }
-        val dockPickerListState = rememberLazyListState()
-        LazyColumn(
-            state = dockPickerListState,
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .verticalScrollEdgeShadows(dockPickerListState)
-        ) {
-            if (apps.isEmpty()) {
-                item {
-                    Text(
-                        text = "No visible apps available.",
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            items(apps, key = { it.componentKey }) { app ->
-                ListItem(
-                    headlineContent = { Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    leadingContent = {
-                        AdaptiveAppIcon(
-                            app = app,
-                            appRepository = appRepository,
-                            appearance = settings.iconAppearance,
-                            size = 36.dp,
-                            modifier = Modifier.clearAndSetSemantics {}
-                        )
-                    },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier.clickable(role = Role.Button) { onAssign(app.packageName) }
+    ) {
+        if (filtered.isEmpty()) {
+            item {
+                Text(
+                    text = "No visible apps available.",
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                    color = scheme.onSurfaceVariant
                 )
+            }
+        } else {
+            item { SmartPickerSectionHeader("Apps") }
+            items(filtered, key = { it.componentKey }) { app ->
+                val selected = app.packageName == assignedPackage
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button) { onAssign(app.packageName) }
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    AdaptiveAppIcon(
+                        app = app,
+                        appRepository = appRepository,
+                        appearance = settings.iconAppearance,
+                        size = 40.dp,
+                        modifier = Modifier.clearAndSetSemantics {}
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = app.label,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (selected) scheme.primary else scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (selected) {
+                            Text(
+                                text = "Currently assigned",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.primary
+                            )
+                        }
+                    }
+                }
             }
         }
     }

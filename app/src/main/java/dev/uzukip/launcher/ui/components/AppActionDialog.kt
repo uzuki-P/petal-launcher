@@ -100,8 +100,6 @@ import dev.uzukip.launcher.ui.theme.GlassColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private const val MAX_COLLAPSED_SHORTCUTS = 3
-
 @Composable
 fun AppActionDialog(
     app: AppInfo,
@@ -199,18 +197,6 @@ fun AppActionDialog(
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
-                            IconButton(
-                                onClick = {
-                                    onDismiss()
-                                    onOpenAppInfo()
-                                }
-                            ) {
-                                Icon(
-                                    Icons.Outlined.Info,
-                                    contentDescription = "App info",
-                                    tint = scheme.onSurfaceVariant
-                                )
-                            }
                             if (!app.isSystemApp) {
                                 IconButton(
                                     onClick = {
@@ -282,19 +268,14 @@ fun AppActionDialog(
                             }
                         }
 
-                        // Dedicated App Shortcuts section (max 3 + Show more)
+                        // Dedicated App Shortcuts section (show all directly, Android caps at 4)
                         if (shortcuts.isNotEmpty()) {
                             HorizontalDivider(
                                 color = scheme.outlineVariant.copy(alpha = 0.4f),
                                 modifier = Modifier.padding(horizontal = 16.dp)
                             )
                             Spacer(Modifier.height(4.dp))
-                            val visibleShortcuts = if (showAllShortcuts) {
-                                shortcuts
-                            } else {
-                                shortcuts.take(MAX_COLLAPSED_SHORTCUTS)
-                            }
-                            visibleShortcuts.forEach { shortcut ->
+                            shortcuts.forEach { shortcut ->
                                 ShortcutMenuRow(
                                     shortcut = shortcut,
                                     appRepository = appRepository,
@@ -311,40 +292,6 @@ fun AppActionDialog(
                                         onLaunchShortcut(shortcut)
                                     }
                                 )
-                            }
-                            if (shortcuts.size > MAX_COLLAPSED_SHORTCUTS) {
-                                val remaining = shortcuts.size - MAX_COLLAPSED_SHORTCUTS
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 42.dp)
-                                        .clickable(role = Role.Button) {
-                                            showAllShortcuts = !showAllShortcuts
-                                        }
-                                        .padding(horizontal = 18.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (showAllShortcuts) {
-                                            Icons.Rounded.ExpandLess
-                                        } else {
-                                            Icons.Rounded.ExpandMore
-                                        },
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp),
-                                        tint = scheme.primary
-                                    )
-                                    Text(
-                                        text = if (showAllShortcuts) {
-                                            "Show less"
-                                        } else {
-                                            "Show more ($remaining)"
-                                        },
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = scheme.primary
-                                    )
-                                }
                             }
                             Spacer(Modifier.height(4.dp))
                         }
@@ -482,8 +429,7 @@ fun AppActionDialog(
                         val hasPlacement = !isHidden && (
                             onAddAppToHome != null ||
                                 onRemoveFromHome != null ||
-                                (dockSlot != null && (onReplaceDockSlot != null || onRemoveFromDock != null)) ||
-                                onPinToDock != null
+                                (dockSlot != null && (onReplaceDockSlot != null || onRemoveFromDock != null))
                             )
                         if (hasPlacement) {
                             HorizontalDivider(
@@ -491,7 +437,7 @@ fun AppActionDialog(
                                 modifier = Modifier.padding(horizontal = 16.dp)
                             )
                             Text(
-                                text = "Home & Dock",
+                                text = "Home",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = scheme.primary,
                                 modifier = Modifier.padding(start = 18.dp, top = 8.dp, bottom = 2.dp)
@@ -559,47 +505,21 @@ fun AppActionDialog(
                                         }
                                     }
                                 }
-                            } else if (onPinToDock != null) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .padding(start = 18.dp, end = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        Icons.Outlined.PushPin,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(22.dp),
-                                        tint = scheme.onSurfaceVariant
-                                    )
-                                    Spacer(Modifier.width(14.dp))
-                                    Text(
-                                        text = "Pin to dock",
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    TextButton(
-                                        onClick = {
-                                            onDismiss()
-                                            onPinToDock(0)
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                    ) {
-                                        Text("Page 1")
-                                    }
-                                    TextButton(
-                                        onClick = {
-                                            onDismiss()
-                                            onPinToDock(1)
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                    ) {
-                                        Text("Page 2")
-                                    }
-                                }
                             }
                         }
+
+                        HorizontalDivider(
+                            color = scheme.outlineVariant.copy(alpha = 0.3f),
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                        AppPopupMenuRow(
+                            icon = Icons.Outlined.Info,
+                            label = "App info",
+                            onClick = {
+                                onDismiss()
+                                onOpenAppInfo()
+                            }
+                        )
                     }
                 } else {
                     Column(

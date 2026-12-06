@@ -84,6 +84,8 @@ import dev.uzukip.launcher.model.DrawerFolder
 import dev.uzukip.launcher.model.FolderDialogStyle
 import dev.uzukip.launcher.model.LauncherSettings
 import dev.uzukip.launcher.platform.NotificationBadgeStore
+import dev.uzukip.launcher.ui.components.SmartPickerDialog
+import dev.uzukip.launcher.ui.components.SmartPickerSectionHeader
 import dev.uzukip.launcher.ui.components.verticalScrollEdgeShadows
 import dev.uzukip.launcher.ui.icons.AdaptiveAppIcon
 
@@ -134,15 +136,16 @@ fun FolderOpenDialog(
     }
 
     val folderBody: @Composable (Color, Color) -> Unit = { titleColor, mutedColor ->
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = if (isImmersive) 16.dp else 12.dp)
-        ) {
+        val folderHeader: @Composable () -> Unit = {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 18.dp, end = 8.dp, bottom = 8.dp),
+                    .padding(
+                        start = 18.dp,
+                        end = 8.dp,
+                        top = if (floatAtBottom) 8.dp else 0.dp,
+                        bottom = if (floatAtBottom) 0.dp else 8.dp
+                    ),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -248,12 +251,21 @@ fun FolderOpenDialog(
                     }
                 }
             }
+        }
 
-            if (!isImmersive) {
-                HorizontalDivider(
-                    color = scheme.outlineVariant.copy(alpha = 0.4f),
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = if (isImmersive) 16.dp else 12.dp)
+        ) {
+            if (!floatAtBottom) {
+                folderHeader()
+                if (!isImmersive) {
+                    HorizontalDivider(
+                        color = scheme.outlineVariant.copy(alpha = 0.4f),
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
             }
 
             if (isReordering && apps.size > 1) {
@@ -401,6 +413,15 @@ fun FolderOpenDialog(
                         }
                     }
                 }
+            }
+            if (floatAtBottom) {
+                if (!isImmersive) {
+                    HorizontalDivider(
+                        color = scheme.outlineVariant.copy(alpha = 0.4f),
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
+                folderHeader()
             }
         }
     }
@@ -697,80 +718,66 @@ fun AddAppsToFolderDialog(
 ) {
     val scheme = MaterialTheme.colorScheme
     val inFolder = remember(folder.packageNames) { folder.packageNames.toSet() }
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = scheme.surfaceContainerHigh,
-            contentColor = scheme.onSurface,
-            tonalElevation = 6.dp,
-            shadowElevation = 10.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 12.dp)
-            ) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(candidateApps, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) candidateApps else candidateApps.filter {
+            it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q)
+        }
+    }
+
+    SmartPickerDialog(
+        title = "Apps in ${folder.name}",
+        query = query,
+        onQueryChange = { query = it },
+        onDismiss = onDismiss,
+        searchPlaceholder = "Search apps",
+        trailingHeaderAction = {
+            TextButton(onClick = onDismiss) { Text("Done") }
+        }
+    ) {
+        if (filtered.isEmpty()) {
+            item {
+                Text(
+                    text = "No matching apps.",
+                    color = scheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
+                )
+            }
+        } else {
+            item { SmartPickerSectionHeader("Apps") }
+            items(filtered, key = { it.componentKey }) { app ->
+                val checked = app.packageName in inFolder
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 18.dp, end = 8.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Apps in ${folder.name}",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    TextButton(onClick = onDismiss) { Text("Done") }
-                }
-                HorizontalDivider(
-                    color = scheme.outlineVariant.copy(alpha = 0.4f),
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-                val addAppsListState = rememberLazyListState()
-                LazyColumn(
-                    state = addAppsListState,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 380.dp)
-                        .verticalScrollEdgeShadows(addAppsListState),
-                    contentPadding = PaddingValues(vertical = 6.dp)
-                ) {
-                    items(candidateApps, key = { it.componentKey }) { app ->
-                        val checked = app.packageName in inFolder
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(role = Role.Checkbox) {
-                                    onToggleApp(app.packageName, checked)
-                                }
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            AdaptiveAppIcon(
-                                app = app,
-                                appRepository = appRepository,
-                                appearance = settings.iconAppearance,
-                                size = 36.dp,
-                                modifier = Modifier.clearAndSetSemantics {}
-                            )
-                            Text(
-                                text = app.label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Checkbox(
-                                checked = checked,
-                                onCheckedChange = { onToggleApp(app.packageName, checked) }
-                            )
+                        .clickable(role = Role.Checkbox) {
+                            onToggleApp(app.packageName, checked)
                         }
-                    }
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    AdaptiveAppIcon(
+                        app = app,
+                        appRepository = appRepository,
+                        appearance = settings.iconAppearance,
+                        size = 40.dp,
+                        modifier = Modifier.clearAndSetSemantics {}
+                    )
+                    Text(
+                        text = app.label,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Checkbox(
+                        checked = checked,
+                        onCheckedChange = { onToggleApp(app.packageName, checked) }
+                    )
                 }
             }
         }

@@ -76,7 +76,8 @@ class NewFeaturesE2ETest {
         openHomeMenu()
         compose.onNodeWithText("Launcher Settings").performClick()
         compose.onNodeWithText("App page").performScrollTo().performClick()
-        compose.onNodeWithText("Left").performScrollTo().performClick()
+        compose.onNodeWithText("Category bar position").performScrollTo().performClick()
+        compose.onNodeWithText("Left").performClick()
         compose.onNodeWithContentDescription("Show category labels").performScrollTo().performClick()
         awaitState("the category bar is on the left with labels disabled") {
             it.settings.categoryBarPosition == CategoryBarPosition.LEFT && !it.settings.showCategoryLabels
