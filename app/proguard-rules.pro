@@ -1,0 +1,3 @@
+-keepattributes *Annotation*, InnerClasses
+-keep class dev.uzukip.launcher.model.** { *; }
+-dontwarn kotlinx.serialization.**
