@@ -64,20 +64,32 @@ fun PetalLauncherTheme(
 ) {
     val systemDark = isSystemInDarkTheme()
     val dark = settings.isDark(systemDark)
+    val useAmoled = dark && settings.amoledBlack
     val seed = if (settings.colorSource == ColorSource.CUSTOM) settings.seedArgb else 0xFF5B6CE1L
-    val generatedScheme = remember(seed, dark) {
+    val generatedScheme = remember(seed, dark, useAmoled) {
         dynamicColorScheme(
             seedColor = Color(seed.toInt()),
             isDark = dark,
-            isAmoled = false,
+            isAmoled = useAmoled,
             style = PaletteStyle.TonalSpot,
             contrastLevel = 0.0
         )
     }
-    val scheme = if (settings.colorSource == ColorSource.WALLPAPER) {
+    val baseScheme = if (settings.colorSource == ColorSource.WALLPAPER) {
         wallpaperScheme ?: generatedScheme
     } else {
         generatedScheme
+    }
+    val scheme = if (useAmoled) {
+        baseScheme.copy(
+            background = Color.Black,
+            surface = Color.Black,
+            surfaceContainerLowest = Color.Black,
+            surfaceContainerLow = Color(0xFF0A0A0A),
+            surfaceContainer = Color(0xFF101010)
+        )
+    } else {
+        baseScheme
     }
     // Keep one MaterialExpressiveTheme root so settings changes preserve state without flashes.
     MaterialExpressiveTheme(

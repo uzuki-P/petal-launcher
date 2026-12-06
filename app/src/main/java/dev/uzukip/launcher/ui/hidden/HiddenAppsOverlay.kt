@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -27,6 +28,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -34,6 +36,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -44,14 +47,18 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import dev.uzukip.launcher.data.AppRepository
@@ -60,6 +67,7 @@ import dev.uzukip.launcher.data.SecurityHelper
 import dev.uzukip.launcher.model.AppInfo
 import dev.uzukip.launcher.model.LauncherOverlay
 import dev.uzukip.launcher.model.LauncherSettings
+import dev.uzukip.launcher.platform.NotificationBadgeStore
 import dev.uzukip.launcher.ui.LauncherUiState
 import dev.uzukip.launcher.ui.components.AppActionDialog
 import dev.uzukip.launcher.ui.icons.AdaptiveAppIcon
@@ -428,35 +436,74 @@ private fun UnlockedVault(
                 }
             }
         } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                contentPadding = PaddingValues(vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                items(hiddenApps, key = { it.componentKey }) { app ->
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = colors.surfaceContainerLow
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().combinedClickable(
-                                onClick = { onLaunchApp(app) },
-                                onLongClick = { actionApp = app },
-                                onLongClickLabel = "App options for ${app.label}"
-                            ).padding(vertical = 8.dp, horizontal = 2.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            AdaptiveAppIcon(app, appRepository, uiState.settings.iconAppearance, size = 48.dp)
-                            Text(
-                                app.label,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
-                                style = MaterialTheme.typography.labelMedium
-                            )
+            val settings = uiState.settings
+            val badgeCounts = if (settings.showNotificationBadges) {
+                NotificationBadgeStore.countsByPackage.collectAsState().value
+            } else {
+                emptyMap()
+            }
+            val originalDirection = LocalLayoutDirection.current
+            val bottomRightFlow = settings.bottomRightIconFlow
+            val gridDirection = if (bottomRightFlow) LayoutDirection.Rtl else originalDirection
+            val iconSize = settings.drawerIconSizeDp.coerceIn(40, 64).dp
+            val labelFontSize = settings.drawerLabelSizeSp.coerceIn(10, 16).sp
+            val labelLines = if (settings.drawerTwoLineLabels) 2 else 1
+
+            CompositionLocalProvider(LocalLayoutDirection provides gridDirection) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(settings.drawerColumns.coerceIn(4, 6)),
+                    reverseLayout = bottomRightFlow,
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                    verticalArrangement = if (bottomRightFlow || settings.stackFromBottom) {
+                        Arrangement.spacedBy(10.dp, Alignment.Bottom)
+                    } else {
+                        Arrangement.spacedBy(10.dp, Alignment.Top)
+                    },
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(hiddenApps, key = { it.componentKey }) { app ->
+                        val badgeCount = if (settings.showNotificationBadges) {
+                            badgeCounts[app.packageName] ?: 0
+                        } else {
+                            0
+                        }
+                        CompositionLocalProvider(LocalLayoutDirection provides originalDirection) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .combinedClickable(
+                                        onClick = { onLaunchApp(app) },
+                                        onLongClick = { actionApp = app },
+                                        onLongClickLabel = "App options for ${app.label}"
+                                    )
+                                    .padding(horizontal = 4.dp, vertical = 5.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                AdaptiveAppIcon(
+                                    app = app,
+                                    appRepository = appRepository,
+                                    appearance = settings.iconAppearance,
+                                    size = iconSize,
+                                    badgeCount = badgeCount,
+                                    showBadgeCount = settings.showNotificationCount
+                                )
+                                if (settings.showDrawerLabels) {
+                                    Text(
+                                        text = app.label,
+                                        minLines = labelLines,
+                                        maxLines = labelLines,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = labelFontSize,
+                                            lineHeight = (settings.drawerLabelSizeSp.coerceIn(10, 16) + 3).sp
+                                        )
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -493,11 +540,16 @@ private fun UnlockedVault(
         }
         ModalBottomSheet(
             onDismissRequest = { showPicker = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = colors.surfaceContainerHigh,
             contentColor = colors.onSurface
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.92f)
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("Hide More Apps", style = MaterialTheme.typography.headlineSmall)
@@ -505,15 +557,15 @@ private fun UnlockedVault(
                     Text("All installed apps are already hidden.", color = colors.onSurfaceVariant)
                 } else {
                     Surface(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().weight(1f),
                         shape = RoundedCornerShape(28.dp),
                         color = colors.surfaceContainerLow
                     ) {
                         LazyColumn(
-                            modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                            modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(vertical = 6.dp)
                         ) {
-                            items(visibleApps, key = { it.packageName }) { app ->
+                            items(visibleApps, key = { it.componentKey }) { app ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth()
                                         .clickable(onClickLabel = "Hide ${app.label}") { onHideApp(app.packageName) }

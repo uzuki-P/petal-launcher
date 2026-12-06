@@ -1,6 +1,13 @@
 package dev.uzukip.launcher.ui.settings
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -9,6 +16,8 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,12 +33,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -37,10 +49,14 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForwardIos
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AutoAwesomeMosaic
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -80,6 +96,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -89,37 +106,59 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.uzukip.launcher.BuildConfig
 import dev.uzukip.launcher.data.AppRepository
 import dev.uzukip.launcher.data.SecurityHelper
+import dev.uzukip.launcher.diagnostics.CrashLogStore
+import dev.uzukip.launcher.diagnostics.CrashReport
+import dev.uzukip.launcher.model.AppInfo
 import dev.uzukip.launcher.model.ColorSource
+import dev.uzukip.launcher.model.DrawerTransitionStyle
+import dev.uzukip.launcher.model.FolderBackgroundMode
+import dev.uzukip.launcher.model.FolderDialogStyle
+import dev.uzukip.launcher.model.FolderPreviewStyle
 import dev.uzukip.launcher.model.GestureAction
 import dev.uzukip.launcher.model.IconAppearanceConfig
 import dev.uzukip.launcher.model.IconBackgroundMode
 import dev.uzukip.launcher.model.IconShape
 import dev.uzukip.launcher.model.LauncherOverlay
 import dev.uzukip.launcher.model.LauncherSettings
+import dev.uzukip.launcher.model.StatusBarIconStyle
+import dev.uzukip.launcher.model.StatusBarVisibility
 import dev.uzukip.launcher.model.SurfaceStyle
 import dev.uzukip.launcher.model.ThemeMode
 import dev.uzukip.launcher.model.VibrationStrength
+import dev.uzukip.launcher.platform.NotificationBadgeStore
 import dev.uzukip.launcher.ui.LauncherUiState
 import dev.uzukip.launcher.ui.hidden.VaultKeyField
 import dev.uzukip.launcher.ui.hidden.vaultKeyValidation
 import dev.uzukip.launcher.ui.icons.AdaptiveAppIcon
 import dev.uzukip.launcher.ui.theme.GlassColors
+import dev.uzukip.launcher.ui.theme.launcherSurface
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 private enum class SettingsSection(val title: String) {
     HOME("Settings"),
-    THEME("Theme & Colors"),
-    ICONS("Icon Appearance"),
-    HOME_DOCK("Home Screen & Dock"),
-    DRAWER("App Drawer"),
-    SECURITY("Hidden Apps & Security")
+    GLOBAL_APPEARANCE("Global appearance"),
+    ICONS("Icon appearance"),
+    GESTURES("Gestures"),
+    BACKUP("Backup"),
+    HOME_SCREEN("Home screen"),
+    APP_PAGE("App page"),
+    SECURITY("Security and privacy"),
+    MANAGE_HIDDEN_APPS("Manage hidden apps"),
+    TROUBLESHOOTING("Troubleshooting")
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -129,7 +168,8 @@ fun SettingsOverlay(
     appRepository: AppRepository,
     supportsWallpaperColors: Boolean,
     supportsVibration: Boolean,
-    onVibrationPreview: (Int) -> Unit,
+    supportsAmplitudeControl: Boolean,
+    onVibrationPreview: (durationMs: Int, amplitude: Int) -> Unit,
     onClose: () -> Unit,
     onUpdateSettings: ((LauncherSettings) -> LauncherSettings) -> Unit,
     onUpdateIconAppearance: ((IconAppearanceConfig) -> IconAppearanceConfig) -> Unit,
@@ -138,19 +178,33 @@ fun SettingsOverlay(
     onOpenDefaultLauncherSettings: () -> Unit,
     onOpenHiddenVault: () -> Unit,
     onChangeVaultKey: (String?, String, (String?) -> Unit) -> Unit,
+    onHideApp: (String) -> Unit,
+    onUnhideApp: (String) -> Unit,
+    onExportBackup: (Uri) -> Unit,
+    onImportBackup: (Uri) -> Unit,
+    onShowStatus: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val settings = uiState.settings
     val isActive = uiState.activeOverlay == LauncherOverlay.SETTINGS
     var currentSection by rememberSaveable { mutableStateOf(SettingsSection.HOME) }
+    var iconReturnSection by rememberSaveable { mutableStateOf(SettingsSection.GLOBAL_APPEARANCE) }
     var showChangeKey by remember { mutableStateOf(false) }
     val homeScrollState = rememberScrollState()
     val homeScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val motion = MaterialTheme.motionScheme
     val towardEnd = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
 
+    val parentSectionOf: (SettingsSection) -> SettingsSection = { section ->
+        when (section) {
+            SettingsSection.ICONS -> iconReturnSection
+            SettingsSection.MANAGE_HIDDEN_APPS -> SettingsSection.SECURITY
+            else -> SettingsSection.HOME
+        }
+    }
+
     BackHandler(enabled = isActive && currentSection != SettingsSection.HOME) {
-        currentSection = SettingsSection.HOME
+        currentSection = parentSectionOf(currentSection)
     }
 
     AnimatedContent(
@@ -160,7 +214,10 @@ fun SettingsOverlay(
             .clipToBounds()
             .background(MaterialTheme.colorScheme.surface),
         transitionSpec = {
-            val direction = if (targetState == SettingsSection.HOME) -towardEnd else towardEnd
+            val goingBack = targetState == SettingsSection.HOME ||
+                (initialState == SettingsSection.ICONS && targetState == iconReturnSection) ||
+                (initialState == SettingsSection.MANAGE_HIDDEN_APPS && targetState == SettingsSection.SECURITY)
+            val direction = if (goingBack) -towardEnd else towardEnd
             val enter = fadeIn(motion.fastEffectsSpec()) +
                 slideInHorizontally(motion.defaultSpatialSpec()) { direction * it / 8 }
             val exit = fadeOut(motion.fastEffectsSpec()) +
@@ -173,7 +230,7 @@ fun SettingsOverlay(
         val scrollState = if (isHome) homeScrollState else rememberScrollState()
         val navigationIcon: @Composable () -> Unit = {
             IconButton(onClick = {
-                if (isHome) onClose() else currentSection = SettingsSection.HOME
+                if (isHome) onClose() else currentSection = parentSectionOf(section)
             }) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
             }
@@ -197,12 +254,13 @@ fun SettingsOverlay(
                 }
             }
         ) { innerPadding ->
+            val useVerticalScroll = section != SettingsSection.MANAGE_HIDDEN_APPS
             Column(
                 modifier = Modifier.fillMaxSize()
                     .padding(innerPadding)
                     .consumeWindowInsets(innerPadding)
                     .imePadding()
-                    .verticalScroll(scrollState)
+                    .then(if (useVerticalScroll) Modifier.verticalScroll(scrollState) else Modifier)
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(if (isHome) 20.dp else 12.dp)
             ) {
@@ -211,19 +269,68 @@ fun SettingsOverlay(
                         uiState = uiState,
                         supportsWallpaperColors = supportsWallpaperColors,
                         onNavigate = { currentSection = it },
-                        onOpenWallpaper = onOpenWallpaper,
-                        onOpenDefaultLauncherSettings = onOpenDefaultLauncherSettings
+                        onOpenWallpaper = onOpenWallpaper
                     )
-                    SettingsSection.THEME -> ThemeSettings(
-                        settings, supportsWallpaperColors, supportsVibration, onVibrationPreview, onUpdateSettings
+                    SettingsSection.GLOBAL_APPEARANCE -> GlobalAppearanceSettings(
+                        settings = settings,
+                        supportsWallpaperColors = supportsWallpaperColors,
+                        supportsVibration = supportsVibration,
+                        supportsAmplitudeControl = supportsAmplitudeControl,
+                        onVibrationPreview = onVibrationPreview,
+                        onOpenIconAppearance = {
+                            iconReturnSection = SettingsSection.GLOBAL_APPEARANCE
+                            currentSection = SettingsSection.ICONS
+                        },
+                        onUpdateSettings = onUpdateSettings
                     )
                     SettingsSection.ICONS -> IconAppearanceControls(uiState, appRepository, onUpdateIconAppearance)
-                    SettingsSection.HOME_DOCK -> HomeDockSettings(
-                        settings, onUpdateSettings, onOpenWallpaper, onOpenDefaultLauncherSettings
+                    SettingsSection.GESTURES -> GestureSettings(
+                        uiState = uiState,
+                        appRepository = appRepository,
+                        onUpdateSettings = onUpdateSettings
                     )
-                    SettingsSection.DRAWER -> DrawerSettings(settings, onUpdateSettings, onResetCategories)
+                    SettingsSection.BACKUP -> BackupSettings(
+                        onExportBackup = onExportBackup,
+                        onImportBackup = onImportBackup
+                    )
+                    SettingsSection.HOME_SCREEN -> HomeScreenSettings(
+                        uiState = uiState,
+                        appRepository = appRepository,
+                        onUpdateSettings = onUpdateSettings,
+                        onOpenIconAppearance = {
+                            iconReturnSection = SettingsSection.HOME_SCREEN
+                            currentSection = SettingsSection.ICONS
+                        }
+                    )
+                    SettingsSection.APP_PAGE -> DrawerSettings(
+                        uiState = uiState,
+                        appRepository = appRepository,
+                        onUpdateSettings = onUpdateSettings,
+                        onResetCategories = onResetCategories
+                    )
                     SettingsSection.SECURITY -> SecuritySettings(
-                        settings, onUpdateSettings, onOpenHiddenVault, onChangeVaultKey = { showChangeKey = true }
+                        settings = settings,
+                        hiddenCount = uiState.hiddenApps.size,
+                        onUpdateSettings = onUpdateSettings,
+                        onOpenHiddenVault = onOpenHiddenVault,
+                        onManageHiddenApps = {
+                            if (uiState.isVaultConfigured && !uiState.isVaultUnlocked) {
+                                onOpenHiddenVault()
+                            } else {
+                                currentSection = SettingsSection.MANAGE_HIDDEN_APPS
+                            }
+                        },
+                        onChangeVaultKey = { showChangeKey = true }
+                    )
+                    SettingsSection.MANAGE_HIDDEN_APPS -> ManageHiddenAppsSettings(
+                        uiState = uiState,
+                        appRepository = appRepository,
+                        onHideApp = onHideApp,
+                        onUnhideApp = onUnhideApp
+                    )
+                    SettingsSection.TROUBLESHOOTING -> TroubleshootingSettings(
+                        onOpenDefaultLauncherSettings = onOpenDefaultLauncherSettings,
+                        onShowStatus = onShowStatus
                     )
                 }
             }
@@ -244,7 +351,8 @@ private data class SettingsLink(
     val icon: ImageVector,
     val badgeColor: Color,
     val subtitle: String? = null,
-    val onClick: () -> Unit
+    val showChevron: Boolean = true,
+    val onClick: (() -> Unit)? = null
 )
 
 @Composable
@@ -252,68 +360,125 @@ private fun SettingsHome(
     uiState: LauncherUiState,
     supportsWallpaperColors: Boolean,
     onNavigate: (SettingsSection) -> Unit,
-    onOpenWallpaper: () -> Unit,
-    onOpenDefaultLauncherSettings: () -> Unit
+    onOpenWallpaper: () -> Unit
 ) {
     val settings = uiState.settings
-    val appearance = settings.iconAppearance
     val colors = MaterialTheme.colorScheme
     val colorSource = settings.colorSource.availableSource(supportsWallpaperColors)
     val dockLabels = if (settings.showDockLabels) "on" else "off"
     val dockPages = uiState.dockPages.size
     val dockPageLabel = if (dockPages == 1) "page" else "pages"
     val drawerStack = if (settings.stackFromBottom) "Bottom stack" else "Top stack"
+    val categoriesSummary = if (settings.showCategoryBar) {
+        "${settings.visibleCategories.size} categories"
+    } else {
+        "Categories hidden"
+    }
+    val doubleTapSummary = gestureSummary(settings.doubleTapAction, settings.doubleTapAppPackage, uiState)
+    val swipeDownSummary = gestureSummary(settings.swipeDownAction, settings.swipeDownAppPackage, uiState)
 
     SettingsLinkGroup(
-        "Appearance",
+        null,
         SettingsLink(
-            SettingsSection.THEME.title, Icons.Rounded.Palette, colors.primaryContainer,
-            "${settings.themeMode.label} · ${colorSource.label} · ${settings.surfaceStyle.label}"
-        ) { onNavigate(SettingsSection.THEME) },
-        SettingsLink(
-            SettingsSection.ICONS.title, Icons.Rounded.AutoAwesomeMosaic, colors.secondaryContainer,
-            "${appearance.shape.label} · ${appearance.backgroundMode.label}"
-        ) { onNavigate(SettingsSection.ICONS) }
-    )
-    SettingsLinkGroup(
-        "Launcher",
-        SettingsLink(
-            SettingsSection.HOME_DOCK.title, Icons.Rounded.Home, colors.tertiaryContainer,
-            "$dockPages dock $dockPageLabel · Labels $dockLabels"
-        ) { onNavigate(SettingsSection.HOME_DOCK) },
-        SettingsLink(
-            SettingsSection.DRAWER.title, Icons.Rounded.Apps, colors.primaryContainer,
-            "${settings.drawerColumns} columns · $drawerStack"
-        ) { onNavigate(SettingsSection.DRAWER) }
-    )
-    SettingsLinkGroup(
-        "Privacy",
-        SettingsLink(
-            SettingsSection.SECURITY.title, Icons.Rounded.Shield, colors.secondaryContainer,
-            if (uiState.isVaultConfigured) "${uiState.hiddenApps.size} hidden · Protected" else "Not configured"
-        ) { onNavigate(SettingsSection.SECURITY) }
-    )
-    SettingsLinkGroup(
-        "Quick actions",
-        SettingsLink("Change Wallpaper", Icons.Rounded.Wallpaper, colors.tertiaryContainer, onClick = onOpenWallpaper),
-        SettingsLink(
-            "Set as Default Launcher", Icons.Rounded.Home, colors.primaryContainer,
-            onClick = onOpenDefaultLauncherSettings
+            title = "Wallpaper",
+            icon = Icons.Rounded.Wallpaper,
+            badgeColor = colors.tertiaryContainer,
+            subtitle = "Choose home screen wallpaper",
+            showChevron = false,
+            onClick = onOpenWallpaper
         ),
-        showChevron = false
+        SettingsLink(
+            title = SettingsSection.GLOBAL_APPEARANCE.title,
+            icon = Icons.Rounded.Palette,
+            badgeColor = colors.primaryContainer,
+            subtitle = "${settings.themeMode.label} · ${colorSource.label} · ${settings.surfaceStyle.label}"
+        ) { onNavigate(SettingsSection.GLOBAL_APPEARANCE) },
+        SettingsLink(
+            title = SettingsSection.GESTURES.title,
+            icon = Icons.Rounded.TouchApp,
+            badgeColor = colors.secondaryContainer,
+            subtitle = "Double tap: $doubleTapSummary · Swipe down: $swipeDownSummary"
+        ) { onNavigate(SettingsSection.GESTURES) },
+        SettingsLink(
+            title = SettingsSection.BACKUP.title,
+            icon = Icons.Rounded.Backup,
+            badgeColor = colors.tertiaryContainer,
+            subtitle = "Export .slbk · Import Petal or Smart Launcher"
+        ) { onNavigate(SettingsSection.BACKUP) }
+    )
+
+    SettingsLinkGroup(
+        "Pages",
+        SettingsLink(
+            title = SettingsSection.HOME_SCREEN.title,
+            icon = Icons.Rounded.Home,
+            badgeColor = colors.tertiaryContainer,
+            subtitle = "$dockPages dock $dockPageLabel · Labels $dockLabels"
+        ) { onNavigate(SettingsSection.HOME_SCREEN) },
+        SettingsLink(
+            title = SettingsSection.APP_PAGE.title,
+            icon = Icons.Rounded.Apps,
+            badgeColor = colors.primaryContainer,
+            subtitle = "${settings.drawerColumns} columns · $drawerStack · $categoriesSummary"
+        ) { onNavigate(SettingsSection.APP_PAGE) }
+    )
+
+    val context = LocalContext.current
+    val crashCount = remember(uiState.activeOverlay) { CrashLogStore.listCrashReports(context).size }
+    val eventCount = remember(uiState.activeOverlay) { CrashLogStore.readRecentEvents(context).size }
+    val troubleshootingSubtitle = if (crashCount > 0) {
+        "$crashCount crash ${if (crashCount == 1) "report" else "reports"} · $eventCount log lines"
+    } else {
+        "Default launcher · Logs & crash reports"
+    }
+
+    SettingsLinkGroup(
+        "Other",
+        SettingsLink(
+            title = SettingsSection.SECURITY.title,
+            icon = Icons.Rounded.Shield,
+            badgeColor = colors.secondaryContainer,
+            subtitle = if (uiState.isVaultConfigured) "${uiState.hiddenApps.size} hidden · Protected" else "Not configured"
+        ) { onNavigate(SettingsSection.SECURITY) },
+        SettingsLink(
+            title = SettingsSection.TROUBLESHOOTING.title,
+            icon = Icons.Rounded.BugReport,
+            badgeColor = colors.errorContainer,
+            subtitle = troubleshootingSubtitle
+        ) { onNavigate(SettingsSection.TROUBLESHOOTING) },
+        SettingsLink(
+            title = "Version info",
+            icon = Icons.Rounded.Info,
+            badgeColor = colors.surfaceContainerHighest,
+            subtitle = "Petal Launcher v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+            showChevron = false,
+            onClick = null
+        )
     )
 }
 
+private fun gestureSummary(
+    action: GestureAction,
+    appPackage: String?,
+    uiState: LauncherUiState
+): String = if (action == GestureAction.OPEN_APP) {
+    uiState.resolveApp(appPackage)?.label ?: "Choose app"
+} else {
+    action.label
+}
+
 @Composable
-private fun SettingsLinkGroup(label: String, vararg links: SettingsLink, showChevron: Boolean = true) {
+private fun SettingsLinkGroup(label: String?, vararg links: SettingsLink) {
     val colors = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            label,
-            modifier = Modifier.padding(start = 12.dp),
-            style = MaterialTheme.typography.labelLarge,
-            color = colors.primary
-        )
+        if (!label.isNullOrBlank()) {
+            Text(
+                label,
+                modifier = Modifier.padding(start = 12.dp),
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.primary
+            )
+        }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             links.forEachIndexed { index, link ->
                 val shape = when {
@@ -322,12 +487,7 @@ private fun SettingsLinkGroup(label: String, vararg links: SettingsLink, showChe
                     index == links.lastIndex -> RoundedCornerShape(6.dp, 6.dp, 24.dp, 24.dp)
                     else -> RoundedCornerShape(6.dp)
                 }
-                Surface(
-                    onClick = link.onClick,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = shape,
-                    color = colors.surfaceContainerLow
-                ) {
+                val content: @Composable () -> Unit = {
                     Row(
                         modifier = Modifier.heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -344,7 +504,7 @@ private fun SettingsLinkGroup(label: String, vararg links: SettingsLink, showChe
                                 Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                             }
                         }
-                        if (showChevron) {
+                        if (link.showChevron) {
                             Icon(
                                 Icons.AutoMirrored.Rounded.ArrowForwardIos,
                                 contentDescription = null,
@@ -354,6 +514,22 @@ private fun SettingsLinkGroup(label: String, vararg links: SettingsLink, showChe
                         }
                     }
                 }
+                if (link.onClick != null) {
+                    Surface(
+                        onClick = link.onClick,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = shape,
+                        color = colors.surfaceContainerLow,
+                        content = content
+                    )
+                } else {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = shape,
+                        color = colors.surfaceContainerLow,
+                        content = content
+                    )
+                }
             }
         }
     }
@@ -361,24 +537,55 @@ private fun SettingsLinkGroup(label: String, vararg links: SettingsLink, showChe
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ThemeSettings(
+private fun GlobalAppearanceSettings(
     settings: LauncherSettings,
     supportsWallpaperColors: Boolean,
     supportsVibration: Boolean,
-    onVibrationPreview: (Int) -> Unit,
+    supportsAmplitudeControl: Boolean,
+    onVibrationPreview: (durationMs: Int, amplitude: Int) -> Unit,
+    onOpenIconAppearance: () -> Unit,
     onUpdateSettings: ((LauncherSettings) -> LauncherSettings) -> Unit
 ) {
     val source = settings.colorSource.availableSource(supportsWallpaperColors)
+    val appearance = settings.iconAppearance
+    val colors = MaterialTheme.colorScheme
     var seedHex by rememberSaveable(settings.seedArgb) { mutableStateOf(rgbHex(settings.seedArgb)) }
+
+    SettingsLinkGroup(
+        null,
+        SettingsLink(
+            title = "Icon appearance",
+            icon = Icons.Rounded.AutoAwesomeMosaic,
+            badgeColor = colors.secondaryContainer,
+            subtitle = "${appearance.shape.label} · ${appearance.backgroundMode.label}",
+            onClick = onOpenIconAppearance
+        )
+    )
 
     SettingsCard("Theme Mode") {
         SettingsSegments(ThemeMode.entries, settings.themeMode, ThemeMode::label) { mode ->
             onUpdateSettings { it.copy(themeMode = mode) }
         }
+        SettingsToggle(
+            label = "AMOLED pure black",
+            checked = settings.amoledBlack,
+            subtitle = "Use true #000000 surfaces in dark mode"
+        ) { enabled ->
+            onUpdateSettings { it.copy(amoledBlack = enabled) }
+        }
     }
     SettingsCard("Launcher Aesthetic") {
         SettingsSegments(SurfaceStyle.entries, settings.surfaceStyle, SurfaceStyle::label) { style ->
             onUpdateSettings { it.copy(surfaceStyle = style) }
+        }
+    }
+    SettingsCard("Home Transition Animation") {
+        SettingsSegments(
+            DrawerTransitionStyle.entries,
+            settings.drawerTransitionStyle,
+            DrawerTransitionStyle::label
+        ) { style ->
+            onUpdateSettings { it.copy(drawerTransitionStyle = style) }
         }
     }
     SettingsCard("Color Source") {
@@ -421,6 +628,11 @@ private fun ThemeSettings(
     }
     if (supportsVibration) {
         SettingsCard("Vibration & Haptics") {
+            Text(
+                "Used for long-pressing icons, folders, dock slots, widgets, and opening the vault.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (strength in VibrationStrength.entries) {
                     FilterChip(
@@ -428,26 +640,124 @@ private fun ThemeSettings(
                         onClick = {
                             val next = settings.copy(vibrationStrength = strength)
                             onUpdateSettings { it.copy(vibrationStrength = strength) }
-                            onVibrationPreview(next.vibrationMs)
+                            onVibrationPreview(next.vibrationMs, next.vibrationAmplitude)
                         },
                         label = { Text(strength.label) }
                     )
                 }
             }
             if (settings.vibrationStrength == VibrationStrength.CUSTOM) {
-                var durationMs by remember { mutableIntStateOf(settings.vibrationMs) }
+                var durationMs by remember(settings.customVibrationMs) {
+                    mutableIntStateOf(settings.customVibrationMs.coerceIn(1, 250))
+                }
                 SettingsSlider(
                     label = "Vibration Duration",
                     value = durationMs.toFloat(),
-                    range = 1f..200f,
+                    range = 1f..250f,
                     valueLabel = "$durationMs ms",
                     onValueChangeFinished = {
                         val duration = durationMs
                         onUpdateSettings { it.copy(customVibrationMs = duration) }
-                        onVibrationPreview(duration)
+                        onVibrationPreview(duration, settings.vibrationAmplitude)
                     }
                 ) { durationMs = it.roundToInt() }
+
+                if (supportsAmplitudeControl) {
+                    var amplitude by remember(settings.customVibrationAmplitude) {
+                        mutableIntStateOf(settings.customVibrationAmplitude.coerceIn(40, 255))
+                    }
+                    val pct = ((amplitude / 255f) * 100f).roundToInt()
+                    SettingsSlider(
+                        label = "Vibration Intensity",
+                        value = amplitude.toFloat(),
+                        range = 40f..255f,
+                        valueLabel = "$pct%",
+                        onValueChangeFinished = {
+                            val amp = amplitude
+                            onUpdateSettings { it.copy(customVibrationAmplitude = amp) }
+                            onVibrationPreview(settings.vibrationMs, amp)
+                        }
+                    ) { amplitude = it.roundToInt() }
+                }
             }
+            if (settings.vibrationStrength != VibrationStrength.OFF) {
+                OutlinedButton(
+                    onClick = { onVibrationPreview(settings.vibrationMs, settings.vibrationAmplitude) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Test Vibration (${settings.vibrationMs} ms)")
+                }
+            }
+        }
+    }
+    val context = LocalContext.current
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val notifAccessGranted = remember(context, lifecycleState) {
+        NotificationBadgeStore.isListenerEnabled(context)
+    }
+    SettingsCard("Notifications") {
+        Text(
+            text = if (notifAccessGranted) {
+                "Notification access is enabled. Active apps show badges and long-press previews."
+            } else {
+                "Grant notification access to display subtle dots/counts on icons and previews on long-press."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (!notifAccessGranted) {
+            FilledTonalButton(
+                onClick = { NotificationBadgeStore.openNotificationListenerSettings(context) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Enable Notification Access")
+            }
+        } else {
+            OutlinedButton(
+                onClick = { NotificationBadgeStore.openNotificationListenerSettings(context) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Notification Access Settings")
+            }
+        }
+        SettingsToggle("Show notification badges", settings.showNotificationBadges) { enabled ->
+            onUpdateSettings { it.copy(showNotificationBadges = enabled) }
+        }
+        SettingsToggle(
+            label = "Show badge counts",
+            checked = settings.showNotificationCount,
+            enabled = settings.showNotificationBadges
+        ) { enabled ->
+            onUpdateSettings { it.copy(showNotificationCount = enabled) }
+        }
+    }
+    SettingsCard("Screen & Status Bar") {
+        Text("Status bar visibility", style = MaterialTheme.typography.bodyLarge)
+        val effectiveVis = if (settings.statusBarVisibility == StatusBarVisibility.HIDDEN) {
+            StatusBarVisibility.HIDDEN
+        } else {
+            StatusBarVisibility.VISIBLE
+        }
+        SettingsSegments(
+            listOf(StatusBarVisibility.VISIBLE, StatusBarVisibility.HIDDEN),
+            effectiveVis,
+            StatusBarVisibility::label
+        ) { vis ->
+            onUpdateSettings { it.copy(statusBarVisibility = vis) }
+        }
+        Text("Status bar icons", style = MaterialTheme.typography.bodyLarge)
+        SettingsSegments(
+            StatusBarIconStyle.entries,
+            settings.statusBarIconStyle,
+            StatusBarIconStyle::label
+        ) { iconStyle ->
+            onUpdateSettings { it.copy(statusBarIconStyle = iconStyle) }
+        }
+        SettingsToggle(
+            label = "Lock portrait orientation",
+            checked = settings.lockPortrait
+        ) { locked ->
+            onUpdateSettings { it.copy(lockPortrait = locked) }
         }
     }
 }
@@ -515,13 +825,52 @@ private fun IconAppearanceControls(
 }
 
 @Composable
-private fun HomeDockSettings(
-    settings: LauncherSettings,
+private fun HomeScreenSettings(
+    uiState: LauncherUiState,
+    appRepository: AppRepository,
     onUpdateSettings: ((LauncherSettings) -> LauncherSettings) -> Unit,
-    onOpenWallpaper: () -> Unit,
-    onOpenDefaultLauncherSettings: () -> Unit
+    onOpenIconAppearance: () -> Unit
 ) {
+    val settings = uiState.settings
+    val appearance = settings.iconAppearance
+    val colors = MaterialTheme.colorScheme
+    var dockIconSize by remember(settings.dockIconSizeDp) {
+        mutableIntStateOf(settings.dockIconSizeDp.coerceIn(38, 60))
+    }
+
+    HomeDockPreviewCard(
+        uiState = uiState,
+        appRepository = appRepository,
+        previewIconSizeDp = dockIconSize
+    )
+
+    SettingsLinkGroup(
+        null,
+        SettingsLink(
+            title = "Icon appearance",
+            icon = Icons.Rounded.AutoAwesomeMosaic,
+            badgeColor = colors.secondaryContainer,
+            subtitle = "${appearance.shape.label} · ${appearance.backgroundMode.label}",
+            onClick = onOpenIconAppearance
+        )
+    )
     SettingsCard("Dock") {
+        Text("Dock columns", style = MaterialTheme.typography.bodyLarge)
+        SettingsSegments((4..7).toList(), settings.dockColumns.coerceIn(4, 7), Int::toString) { cols ->
+            onUpdateSettings { it.copy(dockColumns = cols) }
+        }
+        SettingsSlider(
+            label = "Dock icon size",
+            value = dockIconSize.toFloat(),
+            range = 38f..60f,
+            valueLabel = "$dockIconSize dp",
+            onValueChangeFinished = {
+                val finalSize = dockIconSize
+                onUpdateSettings { it.copy(dockIconSizeDp = finalSize) }
+            }
+        ) { size ->
+            dockIconSize = size.roundToInt()
+        }
         SettingsToggle("Show dock background", settings.showDockBackground) { enabled ->
             onUpdateSettings { it.copy(showDockBackground = enabled) }
         }
@@ -557,33 +906,278 @@ private fun HomeDockSettings(
             }
         }
     }
-    SettingsCard("Gestures") {
-        GestureSelector("Swipe Down", settings.swipeDownAction) { action ->
-            onUpdateSettings { it.copy(swipeDownAction = action) }
+}
+
+private enum class GestureAppTarget { DOUBLE_TAP, SWIPE_UP, SWIPE_DOWN, SWIPE_LEFT, SWIPE_RIGHT }
+
+@Composable
+private fun GestureSettings(
+    uiState: LauncherUiState,
+    appRepository: AppRepository,
+    onUpdateSettings: ((LauncherSettings) -> LauncherSettings) -> Unit
+) {
+    val settings = uiState.settings
+    var pickingAppFor by remember { mutableStateOf<GestureAppTarget?>(null) }
+
+    @Composable
+    fun GestureSlotControl(
+        label: String,
+        action: GestureAction,
+        appPackage: String?,
+        target: GestureAppTarget,
+        onActionChange: (GestureAction) -> Unit
+    ) {
+        GestureSelector(label, action) { next ->
+            onActionChange(next)
+            if (next == GestureAction.OPEN_APP && appPackage == null) {
+                pickingAppFor = target
+            }
         }
-        GestureSelector("Double Tap", settings.doubleTapAction) { action ->
-            onUpdateSettings { it.copy(doubleTapAction = action) }
+        if (action == GestureAction.OPEN_APP) {
+            val selectedApp = uiState.resolveApp(appPackage)
+            OutlinedButton(
+                onClick = { pickingAppFor = target },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = selectedApp?.let { "App: ${it.label}" } ?: "Choose app to open",
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(Icons.AutoMirrored.Rounded.ArrowForwardIos, contentDescription = null, modifier = Modifier.size(14.dp))
+            }
         }
     }
-    SettingsCard("Launcher shortcuts") {
-        FilledTonalButton(onClick = onOpenWallpaper, modifier = Modifier.fillMaxWidth()) {
-            Text("Change Wallpaper")
+
+    SettingsCard("Double tap") {
+        GestureSlotControl(
+            label = "Home double tap",
+            action = settings.doubleTapAction,
+            appPackage = settings.doubleTapAppPackage,
+            target = GestureAppTarget.DOUBLE_TAP
+        ) { next -> onUpdateSettings { it.copy(doubleTapAction = next) } }
+    }
+
+    SettingsCard("Single-finger swipes") {
+        GestureSlotControl(
+            label = "Swipe up on home",
+            action = settings.swipeUpAction,
+            appPackage = settings.swipeUpAppPackage,
+            target = GestureAppTarget.SWIPE_UP
+        ) { next -> onUpdateSettings { it.copy(swipeUpAction = next) } }
+        GestureSlotControl(
+            label = "Swipe down on home",
+            action = settings.swipeDownAction,
+            appPackage = settings.swipeDownAppPackage,
+            target = GestureAppTarget.SWIPE_DOWN
+        ) { next -> onUpdateSettings { it.copy(swipeDownAction = next) } }
+        GestureSlotControl(
+            label = "Swipe left on home",
+            action = settings.swipeLeftAction,
+            appPackage = settings.swipeLeftAppPackage,
+            target = GestureAppTarget.SWIPE_LEFT
+        ) { next -> onUpdateSettings { it.copy(swipeLeftAction = next) } }
+        GestureSlotControl(
+            label = "Swipe right on home",
+            action = settings.swipeRightAction,
+            appPackage = settings.swipeRightAppPackage,
+            target = GestureAppTarget.SWIPE_RIGHT
+        ) { next -> onUpdateSettings { it.copy(swipeRightAction = next) } }
+    }
+
+    pickingAppFor?.let { target ->
+        val hiddenPkgs = remember(uiState.hiddenApps) {
+            uiState.hiddenApps.map { it.packageName }.toSet()
         }
-        OutlinedButton(onClick = onOpenDefaultLauncherSettings, modifier = Modifier.fillMaxWidth()) {
-            Text("Set as Default Launcher")
+        val visibleGestureApps = remember(uiState.allApps, hiddenPkgs) {
+            uiState.allApps
+                .filterNot { it.packageName in hiddenPkgs }
+                .sortedBy { it.label.lowercase() }
         }
+        GestureAppPickerDialog(
+            apps = visibleGestureApps,
+            selectedPackage = when (target) {
+                GestureAppTarget.DOUBLE_TAP -> settings.doubleTapAppPackage
+                GestureAppTarget.SWIPE_UP -> settings.swipeUpAppPackage
+                GestureAppTarget.SWIPE_DOWN -> settings.swipeDownAppPackage
+                GestureAppTarget.SWIPE_LEFT -> settings.swipeLeftAppPackage
+                GestureAppTarget.SWIPE_RIGHT -> settings.swipeRightAppPackage
+            },
+            appRepository = appRepository,
+            settings = settings,
+            onDismiss = { pickingAppFor = null },
+            onSelectApp = { app ->
+                onUpdateSettings { current ->
+                    when (target) {
+                        GestureAppTarget.DOUBLE_TAP -> current.copy(
+                            doubleTapAction = GestureAction.OPEN_APP,
+                            doubleTapAppPackage = app.packageName
+                        )
+                        GestureAppTarget.SWIPE_UP -> current.copy(
+                            swipeUpAction = GestureAction.OPEN_APP,
+                            swipeUpAppPackage = app.packageName
+                        )
+                        GestureAppTarget.SWIPE_DOWN -> current.copy(
+                            swipeDownAction = GestureAction.OPEN_APP,
+                            swipeDownAppPackage = app.packageName
+                        )
+                        GestureAppTarget.SWIPE_LEFT -> current.copy(
+                            swipeLeftAction = GestureAction.OPEN_APP,
+                            swipeLeftAppPackage = app.packageName
+                        )
+                        GestureAppTarget.SWIPE_RIGHT -> current.copy(
+                            swipeRightAction = GestureAction.OPEN_APP,
+                            swipeRightAppPackage = app.packageName
+                        )
+                    }
+                }
+                pickingAppFor = null
+            }
+        )
     }
 }
 
 @Composable
-private fun DrawerSettings(
+private fun GestureAppPickerDialog(
+    apps: List<AppInfo>,
+    selectedPackage: String?,
+    appRepository: AppRepository,
     settings: LauncherSettings,
+    onDismiss: () -> Unit,
+    onSelectApp: (AppInfo) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(apps, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) apps else apps.filter {
+            it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q)
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Choose app") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Search apps") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    items(filtered, key = { it.componentKey }) { app ->
+                        val isSelected = app.packageName == selectedPackage
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                    else Color.Transparent
+                                )
+                                .clickable { onSelectApp(app) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            AdaptiveAppIcon(
+                                app = app,
+                                appRepository = appRepository,
+                                appearance = settings.iconAppearance,
+                                size = 34.dp
+                            )
+                            Text(
+                                text = app.label,
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (isSelected) {
+                                Icon(
+                                    Icons.Rounded.Check,
+                                    contentDescription = "Selected",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DrawerSettings(
+    uiState: LauncherUiState,
+    appRepository: AppRepository,
     onUpdateSettings: ((LauncherSettings) -> LauncherSettings) -> Unit,
     onResetCategories: () -> Unit
 ) {
-    SettingsCard("Grid Columns") {
+    val settings = uiState.settings
+    var drawerIconSize by remember(settings.drawerIconSizeDp) {
+        mutableIntStateOf(settings.drawerIconSizeDp.coerceIn(40, 64))
+    }
+    var drawerLabelSize by remember(settings.drawerLabelSizeSp) {
+        mutableIntStateOf(settings.drawerLabelSizeSp.coerceIn(10, 16))
+    }
+
+    AppDrawerPreviewCard(
+        uiState = uiState,
+        appRepository = appRepository,
+        previewIconSizeDp = drawerIconSize,
+        previewLabelSizeSp = drawerLabelSize
+    )
+
+    SettingsCard("Grid & Labels") {
+        Text("Grid columns", style = MaterialTheme.typography.bodyLarge)
         SettingsSegments((4..6).toList(), settings.drawerColumns, Int::toString) { columns ->
             onUpdateSettings { it.copy(drawerColumns = columns) }
+        }
+        SettingsSlider(
+            label = "Icon size",
+            value = drawerIconSize.toFloat(),
+            range = 40f..64f,
+            valueLabel = "$drawerIconSize dp",
+            onValueChangeFinished = {
+                val finalSize = drawerIconSize
+                onUpdateSettings { it.copy(drawerIconSizeDp = finalSize) }
+            }
+        ) { size ->
+            drawerIconSize = size.roundToInt()
+        }
+        SettingsToggle("Show app labels", settings.showDrawerLabels) { enabled ->
+            onUpdateSettings { it.copy(showDrawerLabels = enabled) }
+        }
+        if (settings.showDrawerLabels) {
+            SettingsSlider(
+                label = "Label size",
+                value = drawerLabelSize.toFloat(),
+                range = 10f..16f,
+                valueLabel = "$drawerLabelSize sp",
+                onValueChangeFinished = {
+                    val finalSp = drawerLabelSize
+                    onUpdateSettings { it.copy(drawerLabelSizeSp = finalSp) }
+                }
+            ) { sp ->
+                drawerLabelSize = sp.roundToInt()
+            }
+            SettingsToggle("Two-line app labels", settings.drawerTwoLineLabels) { enabled ->
+                onUpdateSettings { it.copy(drawerTwoLineLabels = enabled) }
+            }
         }
     }
     SettingsCard("Drawer behavior") {
@@ -593,14 +1187,87 @@ private fun DrawerSettings(
         SettingsToggle("Flow icons from bottom-right first", settings.bottomRightIconFlow) { enabled ->
             onUpdateSettings { it.copy(bottomRightIconFlow = enabled) }
         }
-        SettingsToggle("Show app labels", settings.showDrawerLabels) { enabled ->
-            onUpdateSettings { it.copy(showDrawerLabels = enabled) }
+        SettingsToggle("Close drawer on app launch", settings.closeDrawerOnLaunch) { enabled ->
+            onUpdateSettings { it.copy(closeDrawerOnLaunch = enabled) }
         }
-        SettingsToggle("Remember last category", settings.rememberLastCategory) { enabled ->
-            onUpdateSettings { it.copy(rememberLastCategory = enabled) }
+        SettingsToggle("Show Play Store icon", settings.showPlayStoreIcon) { enabled ->
+            onUpdateSettings { it.copy(showPlayStoreIcon = enabled) }
+        }
+        SettingsToggle(
+            label = "Highlight newly installed apps",
+            checked = settings.highlightNewApps,
+            subtitle = "Shows a subtle dot on apps installed in the last 3 days"
+        ) { enabled ->
+            onUpdateSettings { it.copy(highlightNewApps = enabled) }
+        }
+        if (settings.showCategoryBar) {
+            SettingsToggle("Remember last category", settings.rememberLastCategory) { enabled ->
+                onUpdateSettings { it.copy(rememberLastCategory = enabled) }
+            }
+        }
+    }
+    SettingsCard("Folders") {
+        Text("Folder dialog style", style = MaterialTheme.typography.bodyLarge)
+        SettingsSegments(
+            FolderDialogStyle.entries,
+            settings.folderDialogStyle,
+            FolderDialogStyle::label
+        ) { style ->
+            onUpdateSettings { it.copy(folderDialogStyle = style) }
+        }
+        Text("Folder icon preview", style = MaterialTheme.typography.bodyLarge)
+        SettingsSegments(
+            FolderPreviewStyle.entries,
+            settings.folderPreviewStyle,
+            FolderPreviewStyle::label
+        ) { style ->
+            onUpdateSettings { it.copy(folderPreviewStyle = style) }
+        }
+        Text("Folder icon background", style = MaterialTheme.typography.bodyLarge)
+        SettingsSegments(
+            FolderBackgroundMode.entries,
+            settings.folderBackgroundMode,
+            FolderBackgroundMode::label
+        ) { mode ->
+            onUpdateSettings { it.copy(folderBackgroundMode = mode) }
         }
     }
     SettingsCard("Categories") {
+        SettingsToggle(
+            label = "Show categories",
+            checked = settings.showCategoryBar,
+            subtitle = "Turn off to hide category tabs and show all apps in one grid"
+        ) { enabled ->
+            onUpdateSettings { it.copy(showCategoryBar = enabled) }
+        }
+        if (settings.showCategoryBar) {
+            Text(
+                text = "Visible categories (tap to hide or show)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val visible = settings.visibleCategories
+                for (category in dev.uzukip.launcher.model.AppCategory.entries) {
+                    val isVisible = category in visible
+                    FilterChip(
+                        selected = isVisible,
+                        onClick = {
+                            onUpdateSettings { current ->
+                                val nextHidden = current.hiddenCategoryIds.toMutableSet()
+                                if (category.id in nextHidden) {
+                                    nextHidden.remove(category.id)
+                                } else if (current.visibleCategories.size > 1) {
+                                    nextHidden.add(category.id)
+                                }
+                                current.copy(hiddenCategoryIds = nextHidden)
+                            }
+                        },
+                        label = { Text(category.label) }
+                    )
+                }
+            }
+        }
         FilledTonalButton(onClick = onResetCategories, modifier = Modifier.fillMaxWidth()) {
             Text("Reset Auto-Categories")
         }
@@ -610,8 +1277,10 @@ private fun DrawerSettings(
 @Composable
 private fun SecuritySettings(
     settings: LauncherSettings,
+    hiddenCount: Int,
     onUpdateSettings: ((LauncherSettings) -> LauncherSettings) -> Unit,
     onOpenHiddenVault: () -> Unit,
+    onManageHiddenApps: () -> Unit,
     onChangeVaultKey: () -> Unit
 ) {
     val context = LocalContext.current
@@ -628,7 +1297,10 @@ private fun SecuritySettings(
         )
     }
     SettingsCard("Vault access") {
-        FilledTonalButton(onClick = onOpenHiddenVault, modifier = Modifier.fillMaxWidth()) {
+        FilledTonalButton(onClick = onManageHiddenApps, modifier = Modifier.fillMaxWidth()) {
+            Text(if (hiddenCount == 0) "Manage Hidden Apps" else "Manage Hidden Apps ($hiddenCount)")
+        }
+        OutlinedButton(onClick = onOpenHiddenVault, modifier = Modifier.fillMaxWidth()) {
             Text("Open Hidden Apps Vault")
         }
         OutlinedButton(onClick = onChangeVaultKey, modifier = Modifier.fillMaxWidth()) {
@@ -650,6 +1322,682 @@ private fun SecuritySettings(
             enabled = settings.biometricEnabled
         ) { required ->
             onUpdateSettings { it.copy(requireKeyAndBiometric = required) }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.ManageHiddenAppsSettings(
+    uiState: LauncherUiState,
+    appRepository: AppRepository,
+    onHideApp: (String) -> Unit,
+    onUnhideApp: (String) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val hiddenPackages = remember(uiState.hiddenApps) {
+        uiState.hiddenApps.map { it.packageName }.toSet()
+    }
+    val uniqueApps = remember(uiState.allApps) {
+        uiState.allApps.distinctBy { it.packageName }.sortedBy { it.label.lowercase() }
+    }
+    val filtered = remember(uniqueApps, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) uniqueApps else uniqueApps.filter {
+            it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q)
+        }
+    }
+    val colors = MaterialTheme.colorScheme
+
+    OutlinedTextField(
+        value = query,
+        onValueChange = { query = it },
+        placeholder = { Text("Search apps to hide or show") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth()
+    )
+    Text(
+        text = "${hiddenPackages.size} hidden of ${uniqueApps.size} apps",
+        style = MaterialTheme.typography.labelMedium,
+        color = colors.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 4.dp)
+    )
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxWidth()
+            .weight(1f),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        items(filtered, key = { it.packageName }) { app ->
+            val isHidden = app.packageName in hiddenPackages
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = colors.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            if (isHidden) onUnhideApp(app.packageName) else onHideApp(app.packageName)
+                        }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    AdaptiveAppIcon(
+                        app = app,
+                        appRepository = appRepository,
+                        appearance = uiState.settings.iconAppearance,
+                        size = 40.dp
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = app.label,
+                            style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = app.category.label,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = isHidden,
+                        onCheckedChange = { checked ->
+                            if (checked) onHideApp(app.packageName) else onUnhideApp(app.packageName)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackupSettings(
+    onExportBackup: (Uri) -> Unit,
+    onImportBackup: (Uri) -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val createBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null) onExportBackup(uri)
+    }
+    val openBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onImportBackup(uri)
+    }
+
+    SettingsCard("Create Backup", color = colors.surfaceContainerHigh) {
+        Text(
+            text = "Saves your Petal Launcher layout, dock pages, home shortcuts, folders, category overrides, and settings as a .slbk archive. Also includes Smart Launcher-style preferences and category data for best-effort compatibility.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.onSurfaceVariant
+        )
+        FilledTonalButton(
+            onClick = {
+                val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                createBackupLauncher.launch("petal-launcher-$stamp.slbk")
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Export Backup (.slbk)")
+        }
+    }
+
+    SettingsCard("Restore or Import") {
+        Text(
+            text = "Restore a Petal Launcher backup (.slbk or .json), or import categories, folders, dock apps, and preferences from a Smart Launcher (.slbk) backup.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.onSurfaceVariant
+        )
+        OutlinedButton(
+            onClick = { openBackupLauncher.launch(arrayOf("*/*")) },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Import Backup (.slbk / .json)")
+        }
+    }
+}
+
+@Composable
+private fun TroubleshootingSettings(
+    onOpenDefaultLauncherSettings: () -> Unit,
+    onShowStatus: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    var refreshNonce by remember { mutableIntStateOf(0) }
+    val crashes = remember(refreshNonce) { CrashLogStore.listCrashReports(context) }
+    val events = remember(refreshNonce) { CrashLogStore.readRecentEvents(context, maxLines = 120) }
+    var selectedCrash by remember(crashes) { mutableStateOf<CrashReport?>(crashes.firstOrNull()) }
+
+    SettingsCard("Default Launcher") {
+        OutlinedButton(onClick = onOpenDefaultLauncherSettings, modifier = Modifier.fillMaxWidth()) {
+            Text("Set or Reset Default Launcher")
+        }
+    }
+
+    fun copyText(label: String, text: String, toastMsg: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText(label, text))
+        onShowStatus(toastMsg)
+    }
+
+    fun shareText(subject: String, text: String) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, text)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching {
+            context.startActivity(
+                Intent.createChooser(intent, "Share Crash Report").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+        }.onFailure {
+            onShowStatus("Unable to open share sheet")
+        }
+    }
+
+    SettingsCard("Crash Report Actions", color = colors.surfaceContainerHigh) {
+        Text(
+            text = "Copy or share diagnostics to report issues. If Petal Launcher crashes unexpectedly, the crash report also opens automatically.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.onSurfaceVariant
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilledTonalButton(
+                onClick = {
+                    val bundle = CrashLogStore.buildDiagnosticBundle(context)
+                    copyText("Petal Launcher Diagnostics", bundle, "Diagnostics copied to clipboard")
+                },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Copy Report")
+            }
+            OutlinedButton(
+                onClick = {
+                    val bundle = CrashLogStore.buildDiagnosticBundle(context)
+                    shareText("Petal Launcher Diagnostics", bundle)
+                },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Share")
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "${crashes.size} saved ${if (crashes.size == 1) "crash" else "crashes"} · ${events.size} log lines",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant
+            )
+            TextButton(
+                onClick = {
+                    CrashLogStore.clearAll(context)
+                    refreshNonce++
+                    onShowStatus("Logs cleared")
+                }
+            ) {
+                Text("Clear Logs")
+            }
+        }
+    }
+
+    SettingsCard("Saved Crash Reports") {
+        if (crashes.isEmpty()) {
+            Text(
+                text = "No crashes recorded yet.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant
+            )
+        } else {
+            if (crashes.size > 1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    crashes.take(3).forEachIndexed { idx, report ->
+                        FilterChip(
+                            selected = selectedCrash?.fileName == report.fileName,
+                            onClick = { selectedCrash = report },
+                            label = { Text(if (idx == 0) "Latest" else "#${idx + 1}") }
+                        )
+                    }
+                }
+            }
+            val active = selectedCrash ?: crashes.first()
+            Text(
+                text = active.title,
+                style = MaterialTheme.typography.titleSmall,
+                color = colors.error
+            )
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = colors.surfaceContainerHighest,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                SelectionContainer {
+                    Text(
+                        text = active.content.trimEnd(),
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp
+                        ),
+                        color = colors.onSurface,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    SettingsCard("Recent Runtime Logs") {
+        if (events.isEmpty()) {
+            Text(
+                text = "No runtime logs yet.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant
+            )
+        } else {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = colors.surfaceContainerHighest,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                SelectionContainer {
+                    Text(
+                        text = events.takeLast(40).joinToString("\n"),
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp
+                        ),
+                        color = colors.onSurface,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeDockPreviewCard(
+    uiState: LauncherUiState,
+    appRepository: AppRepository,
+    previewIconSizeDp: Int
+) {
+    val settings = uiState.settings
+    val dockCols = settings.dockColumns.coerceIn(4, 7)
+    val maxForCols = when {
+        dockCols >= 7 -> 38
+        dockCols == 6 -> 42
+        else -> 52
+    }
+    val iconSize = (previewIconSizeDp * 0.86f).roundToInt().coerceIn(30, maxForCols).dp
+    val dockApps = remember(uiState.dockPages, uiState.allApps, dockCols) {
+        val page1 = uiState.dockPages.firstOrNull()?.slots.orEmpty()
+            .mapNotNull { uiState.resolveApp(it) }
+        val extras = uiState.allApps.filter { app -> page1.none { it.packageName == app.packageName } }
+        (page1 + extras).take(dockCols)
+    }
+    val dockShape = RoundedCornerShape(settings.dockCornerRadiusDp.coerceIn(0f, 36f).dp)
+    val dockModifier = if (settings.showDockBackground) {
+        Modifier.launcherSurface(
+            style = settings.surfaceStyle,
+            shape = dockShape,
+            glassAlpha = settings.dockGlassOpacity,
+            tint = if (settings.dockUseCustomColor) Color(settings.dockBackgroundColor) else GlassColors.SurfaceDark,
+            useCustomTint = settings.dockUseCustomColor
+        )
+    } else {
+        Modifier
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xFF161D33),
+                            Color(0xFF1F2A44),
+                            Color(0xFF121726)
+                        )
+                    )
+                )
+                .padding(horizontal = 14.dp, vertical = 14.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Home & Dock Preview",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = GlassColors.TextSecondary
+                    )
+                    Text(
+                        text = "$dockCols cols · $previewIconSizeDp dp",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = GlassColors.AccentSoft
+                    )
+                }
+
+                // Subtle placeholder widget card
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 38.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Text(
+                        text = "Home canvas",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.55f)
+                    )
+                }
+
+                // Live Dock preview
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(dockModifier)
+                        .padding(horizontal = 6.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        for (i in 0 until dockCols) {
+                            val app = dockApps.getOrNull(i)
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 2.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                if (app != null) {
+                                    AdaptiveAppIcon(
+                                        app = app,
+                                        appRepository = appRepository,
+                                        appearance = settings.iconAppearance,
+                                        size = iconSize
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(iconSize)
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.12f))
+                                    )
+                                }
+                                if (settings.showDockLabels) {
+                                    Text(
+                                        text = app?.label.orEmpty(),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        color = GlassColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (settings.showDockPageIndicator) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(width = 9.dp, height = 4.dp)
+                                    .background(GlassColors.AccentSoft, CircleShape)
+                            )
+                            Box(
+                                Modifier
+                                    .size(4.dp)
+                                    .background(GlassColors.TextSecondary.copy(alpha = 0.45f), CircleShape)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppDrawerPreviewCard(
+    uiState: LauncherUiState,
+    appRepository: AppRepository,
+    previewIconSizeDp: Int,
+    previewLabelSizeSp: Int
+) {
+    val settings = uiState.settings
+    val cols = settings.drawerColumns.coerceIn(4, 6)
+    val iconSize = (previewIconSizeDp * 0.84f).roundToInt().coerceIn(32, 54).dp
+    val labelSp = previewLabelSizeSp.coerceIn(10, 16)
+    val labelLines = if (settings.drawerTwoLineLabels) 2 else 1
+    val isAmoled = settings.isDark(isSystemInDarkTheme()) && settings.amoledBlack
+    val scheme = MaterialTheme.colorScheme
+    val bgColor = when {
+        isAmoled -> Color.Black
+        settings.surfaceStyle == SurfaceStyle.MATERIAL_EXPRESSIVE -> scheme.surfaceContainerHigh
+        settings.surfaceStyle == SurfaceStyle.FLAT -> Color(0xFF0E1118)
+        else -> Color(0xFF131929)
+    }
+    val textColor = if (!isAmoled && settings.surfaceStyle == SurfaceStyle.MATERIAL_EXPRESSIVE) {
+        scheme.onSurface
+    } else {
+        GlassColors.TextPrimary
+    }
+    val mutedColor = if (!isAmoled && settings.surfaceStyle == SurfaceStyle.MATERIAL_EXPRESSIVE) {
+        scheme.onSurfaceVariant
+    } else {
+        GlassColors.TextSecondary
+    }
+    val previewApps = remember(uiState.allApps, cols) {
+        uiState.allApps.take(cols * 2)
+    }
+    val folderBg = when (settings.folderBackgroundMode) {
+        FolderBackgroundMode.LIGHT -> Color.White.copy(alpha = 0.82f)
+        FolderBackgroundMode.DARK -> Color(0xFF141824).copy(alpha = 0.88f)
+        FolderBackgroundMode.AUTO -> when (settings.surfaceStyle) {
+            SurfaceStyle.MATERIAL_EXPRESSIVE -> scheme.surfaceContainerHighest
+            SurfaceStyle.FLAT -> Color(0xFF232836)
+            SurfaceStyle.GLASS -> Color(0x66222A3E)
+        }
+    }
+    val folderPadding = when (settings.folderPreviewStyle) {
+        FolderPreviewStyle.CONTAINED -> 4.dp
+        FolderPreviewStyle.CLIPPED -> 1.dp
+        FolderPreviewStyle.UNCLIPPED -> 0.dp
+    }
+    val folderMiniSize = ((iconSize.value - if (settings.folderPreviewStyle == FolderPreviewStyle.CONTAINED) 12f else 4f) / 2f)
+        .roundToInt().coerceIn(12, 24).dp
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        color = bgColor
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "App Drawer Preview",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = mutedColor
+                )
+                Text(
+                    text = "$cols cols · $previewIconSizeDp dp",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.primary
+                )
+            }
+
+            // Two preview rows: first slot is a live folder preview, rest are real apps
+            for (rowIndex in 0 until 2) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    for (colIndex in 0 until cols) {
+                        val flatIdx = rowIndex * cols + colIndex
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 2.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            if (flatIdx == 0 && previewApps.isNotEmpty()) {
+                                val containerMod = if (settings.folderPreviewStyle == FolderPreviewStyle.UNCLIPPED) {
+                                    Modifier.size(iconSize)
+                                } else {
+                                    Modifier
+                                        .size(iconSize)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(folderBg)
+                                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
+                                        .padding(folderPadding)
+                                }
+                                Box(modifier = containerMod, contentAlignment = Alignment.Center) {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        for (r in 0 until 2) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                for (c in 0 until 2) {
+                                                    val fApp = previewApps.getOrNull(r * 2 + c)
+                                                    if (fApp != null) {
+                                                        AdaptiveAppIcon(
+                                                            app = fApp,
+                                                            appRepository = appRepository,
+                                                            appearance = settings.iconAppearance,
+                                                            size = folderMiniSize
+                                                        )
+                                                    } else {
+                                                        Box(Modifier.size(folderMiniSize))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if (settings.showDrawerLabels) {
+                                    Text(
+                                        text = "Folder",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = labelSp.sp,
+                                            lineHeight = (labelSp + 3).sp
+                                        ),
+                                        color = textColor,
+                                        minLines = labelLines,
+                                        maxLines = labelLines,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            } else {
+                                val app = previewApps.getOrNull(flatIdx)
+                                if (app != null) {
+                                    AdaptiveAppIcon(
+                                        app = app,
+                                        appRepository = appRepository,
+                                        appearance = settings.iconAppearance,
+                                        size = iconSize,
+                                        highlightNew = settings.highlightNewApps && flatIdx == 1
+                                    )
+                                    if (settings.showDrawerLabels) {
+                                        Text(
+                                            text = app.label,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = labelSp.sp,
+                                                lineHeight = (labelSp + 3).sp
+                                            ),
+                                            color = textColor,
+                                            minLines = labelLines,
+                                            maxLines = labelLines,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (settings.showCategoryBar) {
+                val visibleCats = settings.visibleCategories
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    visibleCats.forEachIndexed { idx, cat ->
+                        Text(
+                            text = cat.shortLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = if (idx == 0) scheme.primary else mutedColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
         }
     }
 }

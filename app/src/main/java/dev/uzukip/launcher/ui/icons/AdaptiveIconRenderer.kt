@@ -15,6 +15,7 @@ import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.PathParser
+import dev.uzukip.launcher.diagnostics.CrashLogStore
 import dev.uzukip.launcher.model.IconAppearanceConfig
 import dev.uzukip.launcher.model.IconBackgroundMode
 import dev.uzukip.launcher.model.IconShape
@@ -38,6 +39,12 @@ object AdaptiveIconRenderer {
     fun clearCache() {
         cache.evictAll()
     }
+
+    fun getCached(
+        cacheId: String,
+        config: IconAppearanceConfig,
+        sizePx: Int = 192
+    ): ImageBitmap? = cache.get("$cacheId:${config.cacheKey}:$sizePx")
 
     fun render(
         cacheId: String,
@@ -103,13 +110,17 @@ object AdaptiveIconRenderer {
             IconBackgroundMode.ADAPTIVE_ORIGINAL -> {
                 if (isAdaptive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     val adaptive = drawable as AdaptiveIconDrawable
-                    val bg = adaptive.background
+                    val bg = runCatching { adaptive.background?.mutate() }.getOrNull()
                     if (bg != null) {
                         // AdaptiveIconDrawable canvas is 108dp with 72dp visible viewport (ratio 1.5).
                         val pad = -(size * 0.25f).toInt()
-                        bg.setBounds(pad, pad, size.toInt() - pad, size.toInt() - pad)
-                        bg.draw(canvas)
-                        return
+                        val drawn = runCatching {
+                            bg.setBounds(pad, pad, size.toInt() - pad, size.toInt() - pad)
+                            bg.draw(canvas)
+                        }.onFailure { err ->
+                            CrashLogStore.log("Icons", "Adaptive background draw failed", err)
+                        }.isSuccess
+                        if (drawn) return
                     }
                 }
                 // Clean frosted dark backdrop for legacy non-adaptive icons.
@@ -169,22 +180,83 @@ object AdaptiveIconRenderer {
         val scale = config.foregroundScale.coerceIn(0.75f, 1.25f)
         if (isAdaptive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val adaptive = drawable as AdaptiveIconDrawable
-            val fg = adaptive.foreground
+            val fg = runCatching { adaptive.foreground?.mutate() }.getOrNull()
             if (fg != null) {
                 val baseSize = size * 1.44f * scale
                 val offset = ((size - baseSize) / 2f).toInt()
-                fg.setBounds(offset, offset, offset + baseSize.toInt(), offset + baseSize.toInt())
-                fg.draw(canvas)
-                return
+                val drawn = runCatching {
+                    fg.setBounds(offset, offset, offset + baseSize.toInt(), offset + baseSize.toInt())
+                    fg.draw(canvas)
+                }.onFailure { err ->
+                    CrashLogStore.log("Icons", "Adaptive foreground draw failed", err)
+                }.isSuccess
+                if (drawn) return
             }
         }
 
-        // Legacy drawable: center inside comfortable safe padding so it never clips awkwardly.
-        val insetRatio = if (config.backgroundMode == IconBackgroundMode.ADAPTIVE_ORIGINAL) 0.14f else 0.18f
-        val targetSize = size * (1f - insetRatio * 2f) * scale
-        val offset = ((size - targetSize) / 2f).toInt()
-        drawable.setBounds(offset, offset, offset + targetSize.toInt(), offset + targetSize.toInt())
-        drawable.draw(canvas)
+        // Legacy drawable: inspect non-transparent bounds and fill ratio so full-bleed square/rounded
+        // icons crop cleanly edge-to-edge to the chosen icon shape, while freeform transparent
+        // silhouettes stay comfortably padded inside the backdrop.
+        runCatching {
+            val safeDrawable = drawable.mutate()
+            val sampleSize = 64
+            val sampleBitmap = Bitmap.createBitmap(sampleSize, sampleSize, Bitmap.Config.ARGB_8888)
+            val sampleCanvas = Canvas(sampleBitmap)
+            safeDrawable.setBounds(0, 0, sampleSize, sampleSize)
+            safeDrawable.draw(sampleCanvas)
+
+            var minX = sampleSize
+            var minY = sampleSize
+            var maxX = -1
+            var maxY = -1
+            var opaqueCount = 0
+            val pixels = IntArray(sampleSize * sampleSize)
+            sampleBitmap.getPixels(pixels, 0, sampleSize, 0, 0, sampleSize, sampleSize)
+            for (y in 0 until sampleSize) {
+                val rowOffset = y * sampleSize
+                for (x in 0 until sampleSize) {
+                    val alpha = (pixels[rowOffset + x] ushr 24) and 0xFF
+                    if (alpha > 20) {
+                        if (x < minX) minX = x
+                        if (x > maxX) maxX = x
+                        if (y < minY) minY = y
+                        if (y > maxY) maxY = y
+                        if (alpha > 180) opaqueCount++
+                    }
+                }
+            }
+            sampleBitmap.recycle()
+
+            val contentW = (maxX - minX + 1).coerceAtLeast(1)
+            val contentH = (maxY - minY + 1).coerceAtLeast(1)
+            val bboxArea = (contentW * contentH).toFloat()
+            val fillRatio = if (maxX >= minX && maxY >= minY) opaqueCount / bboxArea else 0f
+            val isFullBleedTile = config.backgroundMode == IconBackgroundMode.ADAPTIVE_ORIGINAL &&
+                fillRatio >= 0.78f &&
+                contentW >= sampleSize / 2 &&
+                contentH >= sampleSize / 2
+
+            if (isFullBleedTile) {
+                // Scale the visible non-transparent content so it covers 100% of the icon shape
+                // with a slight 6% bleed to push rounded legacy corners outside the clipPath.
+                val minContentFrac = min(contentW, contentH) / sampleSize.toFloat()
+                val targetSize = (size / minContentFrac) * 1.06f * scale
+                val contentCenterX = (minX + maxX + 1) / (2f * sampleSize)
+                val contentCenterY = (minY + maxY + 1) / (2f * sampleSize)
+                val left = (size / 2f - contentCenterX * targetSize).toInt()
+                val top = (size / 2f - contentCenterY * targetSize).toInt()
+                safeDrawable.setBounds(left, top, left + targetSize.toInt(), top + targetSize.toInt())
+                safeDrawable.draw(canvas)
+            } else {
+                val insetRatio = if (config.backgroundMode == IconBackgroundMode.ADAPTIVE_ORIGINAL) 0.14f else 0.18f
+                val targetSize = size * (1f - insetRatio * 2f) * scale
+                val offset = ((size - targetSize) / 2f).toInt()
+                safeDrawable.setBounds(offset, offset, offset + targetSize.toInt(), offset + targetSize.toInt())
+                safeDrawable.draw(canvas)
+            }
+        }.onFailure { err ->
+            CrashLogStore.log("Icons", "Legacy icon draw failed", err)
+        }
     }
 
     fun buildShapePath(shape: IconShape, size: Float): Path {

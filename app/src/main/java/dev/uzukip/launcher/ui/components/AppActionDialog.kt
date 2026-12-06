@@ -58,6 +58,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -81,6 +82,7 @@ import dev.uzukip.launcher.data.AppShortcutItem
 import dev.uzukip.launcher.model.AppCategory
 import dev.uzukip.launcher.model.AppInfo
 import dev.uzukip.launcher.model.LauncherSettings
+import dev.uzukip.launcher.platform.NotificationBadgeStore
 import dev.uzukip.launcher.ui.icons.AdaptiveAppIcon
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -199,6 +201,61 @@ fun AppActionDialog(
                                         contentDescription = "Uninstall",
                                         tint = scheme.error
                                     )
+                                }
+                            }
+                        }
+
+                        // Active notification previews
+                        val appNotifications = if (settings.showNotificationBadges) {
+                            NotificationBadgeStore.previewsByPackage.collectAsState().value[app.packageName].orEmpty()
+                        } else {
+                            emptyList()
+                        }
+                        if (appNotifications.isNotEmpty()) {
+                            HorizontalDivider(
+                                color = scheme.outlineVariant.copy(alpha = 0.4f),
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Notifications",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = scheme.primary
+                                )
+                                appNotifications.take(2).forEach { notif ->
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = scheme.surfaceContainerHighest,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            if (notif.title.isNotEmpty()) {
+                                                Text(
+                                                    text = notif.title,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            if (notif.text.isNotEmpty()) {
+                                                Text(
+                                                    text = notif.text,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = scheme.onSurfaceVariant,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

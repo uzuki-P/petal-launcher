@@ -6,8 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -47,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,6 +76,7 @@ import dev.uzukip.launcher.model.GestureAction
 import dev.uzukip.launcher.model.HomeShortcutItem
 import dev.uzukip.launcher.model.HomeWidgetItem
 import dev.uzukip.launcher.model.LauncherSettings
+import dev.uzukip.launcher.platform.NotificationBadgeStore
 import dev.uzukip.launcher.ui.LauncherUiState
 import dev.uzukip.launcher.ui.components.AppActionDialog
 import dev.uzukip.launcher.ui.icons.AdaptiveAppIcon
@@ -82,13 +85,14 @@ import dev.uzukip.launcher.ui.theme.launcherSurface
 import dev.uzukip.launcher.ui.widgets.HomeWidgetCanvas
 import dev.uzukip.launcher.ui.widgets.PetalAppWidgetHostView
 import dev.uzukip.launcher.ui.widgets.WidgetPickerSheet
+import kotlin.math.abs
 
 @Composable
 fun HomeScreen(
     uiState: LauncherUiState,
     appRepository: AppRepository,
     editingWidgetId: Int?,
-    getOrCreateHostView: (Int, AppWidgetProviderInfo) -> PetalAppWidgetHostView,
+    getOrCreateHostView: (Int, AppWidgetProviderInfo) -> PetalAppWidgetHostView?,
     onEnterWidgetEditMode: (Int) -> Unit,
     onExitWidgetEditMode: () -> Unit,
     onPickWidget: (AppWidgetProviderInfo) -> Unit,
@@ -108,10 +112,11 @@ fun HomeScreen(
     onRequestHideApp: (AppInfo) -> Unit,
     onOpenAppInfo: (packageName: String) -> Unit,
     onRequestUninstall: (packageName: String) -> Unit,
-    onGesture: (GestureAction) -> Unit,
+    onGesture: (GestureAction, String?) -> Unit,
     onSetDockSlot: (pageIndex: Int, slotIndex: Int, packageName: String?) -> Unit,
     onOpenWallpaper: () -> Unit,
     onOpenDefaultLauncherSettings: () -> Unit,
+    onHapticFeedback: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val pagerState = rememberPagerState { 2 }
@@ -125,9 +130,27 @@ fun HomeScreen(
     val hiddenPackages = remember(uiState.hiddenApps) {
         uiState.hiddenApps.map { it.packageName }.toSet()
     }
-    val openDrawer by rememberUpdatedState(onOpenDrawer)
-    val swipeDown by rememberUpdatedState { onGesture(uiState.settings.swipeDownAction) }
-    val doubleTap by rememberUpdatedState { onGesture(uiState.settings.doubleTapAction) }
+    val badgeCounts = if (uiState.settings.showNotificationBadges) {
+        NotificationBadgeStore.countsByPackage.collectAsState().value
+    } else {
+        emptyMap()
+    }
+    val swipeUp by rememberUpdatedState {
+        onGesture(uiState.settings.swipeUpAction, uiState.settings.swipeUpAppPackage)
+    }
+    val swipeDown by rememberUpdatedState {
+        onGesture(uiState.settings.swipeDownAction, uiState.settings.swipeDownAppPackage)
+    }
+    val swipeLeft by rememberUpdatedState {
+        onGesture(uiState.settings.swipeLeftAction, uiState.settings.swipeLeftAppPackage)
+    }
+    val swipeRight by rememberUpdatedState {
+        onGesture(uiState.settings.swipeRightAction, uiState.settings.swipeRightAppPackage)
+    }
+    val doubleTap by rememberUpdatedState {
+        onGesture(uiState.settings.doubleTapAction, uiState.settings.doubleTapAppPackage)
+    }
+    val hapticFeedback by rememberUpdatedState(onHapticFeedback)
     val currentEditingWidgetId by rememberUpdatedState(editingWidgetId)
     val currentMovingShortcutId by rememberUpdatedState(movingShortcutId)
 
@@ -149,6 +172,7 @@ fun HomeScreen(
                         }
                     },
                     onLongPress = {
+                        hapticFeedback()
                         if (currentEditingWidgetId != null || currentMovingShortcutId != null) {
                             onExitWidgetEditMode()
                             movingShortcutId = null
@@ -160,15 +184,29 @@ fun HomeScreen(
             }
             .pointerInput(Unit) {
                 val threshold = 60.dp.toPx()
-                var distance = 0f
-                detectVerticalDragGestures(
-                    onDragStart = { distance = 0f },
-                    onVerticalDrag = { _, delta -> distance += delta },
+                var totalX = 0f
+                var totalY = 0f
+                detectDragGestures(
+                    onDragStart = {
+                        totalX = 0f
+                        totalY = 0f
+                    },
+                    onDrag = { _, dragAmount ->
+                        totalX += dragAmount.x
+                        totalY += dragAmount.y
+                    },
                     onDragEnd = {
                         if (currentEditingWidgetId == null && currentMovingShortcutId == null) {
-                            when {
-                                distance <= -threshold -> openDrawer()
-                                distance >= threshold -> swipeDown()
+                            if (abs(totalY) >= abs(totalX)) {
+                                when {
+                                    totalY <= -threshold -> swipeUp()
+                                    totalY >= threshold -> swipeDown()
+                                }
+                            } else {
+                                when {
+                                    totalX <= -threshold -> swipeLeft()
+                                    totalX >= threshold -> swipeRight()
+                                }
                             }
                         }
                     }
@@ -228,6 +266,7 @@ fun HomeScreen(
                         onLaunchHomeShortcut(item)
                     },
                     onLongPressShortcut = { item ->
+                        hapticFeedback()
                         if (editingWidgetId != null) onExitWidgetEditMode()
                         actionHomeShortcut = item
                     },
@@ -264,12 +303,19 @@ fun HomeScreen(
                                     bottom = if (settings.showDockPageIndicator) 0.dp else 6.dp
                                 )
                         ) {
-                            repeat(DockPage.DOCK_COLUMNS) { slotIndex ->
+                            val dockCols = settings.dockColumns.coerceIn(4, 7)
+                            repeat(dockCols) { slotIndex ->
                                 val packageName = slots.getOrNull(slotIndex)
                                 val app = uiState.resolveApp(
                                     packageName?.takeUnless { it in hiddenPackages }
                                 )
+                                val badgeCount = if (settings.showNotificationBadges && app != null) {
+                                    badgeCounts[app.packageName] ?: 0
+                                } else {
+                                    0
+                                }
                                 val manageSlot = {
+                                    hapticFeedback()
                                     if (editingWidgetId != null) onExitWidgetEditMode()
                                     if (app != null) {
                                         actionDockApp = Triple(app, pageIndex, slotIndex)
@@ -282,6 +328,7 @@ fun HomeScreen(
                                     slotNumber = slotIndex + 1,
                                     appRepository = appRepository,
                                     settings = settings,
+                                    badgeCount = badgeCount,
                                     onClick = {
                                         if (editingWidgetId != null) onExitWidgetEditMode()
                                         if (app == null) editedSlot = pageIndex to slotIndex
@@ -450,14 +497,22 @@ private fun DockSlot(
     slotNumber: Int,
     appRepository: AppRepository,
     settings: LauncherSettings,
+    badgeCount: Int = 0,
     onClick: () -> Unit,
     onManage: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val dockCols = settings.dockColumns.coerceIn(4, 7)
+    val maxForCols = when {
+        dockCols >= 7 -> 42
+        dockCols == 6 -> 48
+        else -> 60
+    }
+    val iconSize = settings.dockIconSizeDp.coerceIn(38, maxForCols).dp
     val description = app?.label ?: "Add app to slot $slotNumber"
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(12.dp))
             .combinedClickable(
                 role = Role.Button,
                 onClick = onClick,
@@ -469,14 +524,22 @@ private fun DockSlot(
     ) {
         Column(
             modifier = Modifier
-                .padding(horizontal = 2.dp, vertical = 2.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp)
                 .clearAndSetSemantics {},
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             if (app != null) {
-                AdaptiveAppIcon(app, appRepository, settings.iconAppearance, size = 52.dp)
+                AdaptiveAppIcon(
+                    app = app,
+                    appRepository = appRepository,
+                    appearance = settings.iconAppearance,
+                    size = iconSize,
+                    badgeCount = badgeCount,
+                    showBadgeCount = settings.showNotificationCount
+                )
             } else {
-                Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(iconSize), contentAlignment = Alignment.Center) {
                     Box(
                         modifier = Modifier
                             .size(38.dp)
@@ -518,25 +581,23 @@ private fun DockAppPicker(
     onDismiss: () -> Unit,
     onAssign: (String?) -> Unit
 ) {
-    HomeBottomSheet(onDismiss = onDismiss) {
-        LazyColumn(Modifier.heightIn(max = 440.dp)) {
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Choose a dock app",
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    if (assignedPackage != null) {
-                        TextButton(onClick = { onAssign(null) }) { Text("Clear slot") }
-                    }
-                }
+    HomeBottomSheet(onDismiss = onDismiss, fullHeight = true) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Choose a dock app",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium
+            )
+            if (assignedPackage != null) {
+                TextButton(onClick = { onAssign(null) }) { Text("Clear slot") }
             }
+        }
+        LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
             if (apps.isEmpty()) {
                 item {
                     Text(
@@ -546,7 +607,7 @@ private fun DockAppPicker(
                     )
                 }
             }
-            items(apps, key = { it.packageName }) { app ->
+            items(apps, key = { it.componentKey }) { app ->
                 ListItem(
                     headlineContent = { Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     leadingContent = {
@@ -570,6 +631,7 @@ private fun DockAppPicker(
 @Composable
 private fun HomeBottomSheet(
     onDismiss: () -> Unit,
+    fullHeight: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     ModalBottomSheet(
@@ -579,7 +641,10 @@ private fun HomeBottomSheet(
         contentColor = MaterialTheme.colorScheme.onSurface
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (fullHeight) Modifier.fillMaxHeight(0.92f) else Modifier)
+                .padding(bottom = 8.dp),
             content = content
         )
     }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -85,6 +87,7 @@ import dev.uzukip.launcher.model.AppInfo
 import dev.uzukip.launcher.model.HomeShortcutItem
 import dev.uzukip.launcher.model.HomeWidgetItem
 import dev.uzukip.launcher.model.LauncherSettings
+import dev.uzukip.launcher.platform.NotificationBadgeStore
 import dev.uzukip.launcher.ui.icons.AdaptiveAppIcon
 import dev.uzukip.launcher.ui.theme.GlassColors
 import kotlin.math.roundToInt
@@ -106,6 +109,11 @@ fun HomeShortcutLayer(
     modifier: Modifier = Modifier
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val badgeCounts = if (settings.showNotificationBadges) {
+            NotificationBadgeStore.countsByPackage.collectAsState().value
+        } else {
+            emptyMap()
+        }
         val density = LocalDensity.current
         val canvasWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val canvasHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
@@ -115,11 +123,13 @@ fun HomeShortcutLayer(
         shortcuts.forEach { item ->
             val app = resolveApp(item.packageName)
             val isMoving = movingShortcutId == item.id
+            val badgeCount = if (settings.showNotificationBadges) badgeCounts[item.packageName] ?: 0 else 0
             PlacedHomeShortcut(
                 item = item,
                 app = app,
                 appRepository = appRepository,
                 settings = settings,
+                badgeCount = badgeCount,
                 isMoving = isMoving,
                 cellWidthPx = cellWidthPx,
                 cellHeightPx = cellHeightPx,
@@ -142,6 +152,7 @@ private fun PlacedHomeShortcut(
     app: AppInfo?,
     appRepository: AppRepository,
     settings: LauncherSettings,
+    badgeCount: Int,
     isMoving: Boolean,
     cellWidthPx: Float,
     cellHeightPx: Float,
@@ -239,14 +250,15 @@ private fun PlacedHomeShortcut(
             .zIndex(if (isMoving) 3f else 2f)
             .offset { IntOffset(xPx.roundToInt(), yPx.roundToInt()) }
             .size(width = widthDp, height = heightDp)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(12.dp))
             .then(moveModifier)
             .semantics { contentDescription = item.label },
         contentAlignment = Alignment.Center
     ) {
         Column(
             modifier = Modifier
-                .padding(horizontal = 2.dp, vertical = 2.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp)
                 .clearAndSetSemantics {},
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
@@ -256,7 +268,9 @@ private fun PlacedHomeShortcut(
                     app = app,
                     appRepository = appRepository,
                     appearance = settings.iconAppearance,
-                    size = 50.dp
+                    size = 50.dp,
+                    badgeCount = badgeCount,
+                    showBadgeCount = settings.showNotificationCount
                 )
             } else {
                 Box(modifier = Modifier.size(50.dp), contentAlignment = Alignment.Center) {
@@ -513,6 +527,7 @@ fun HomeShortcutPickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .fillMaxHeight(0.92f)
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -555,7 +570,7 @@ fun HomeShortcutPickerSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp),
+                    .weight(1f),
                 contentPadding = PaddingValues(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {

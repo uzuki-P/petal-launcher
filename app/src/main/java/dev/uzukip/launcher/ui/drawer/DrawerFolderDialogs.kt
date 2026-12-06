@@ -1,19 +1,24 @@
 package dev.uzukip.launcher.ui.drawer
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -29,9 +34,12 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.OpenWith
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,6 +49,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,17 +57,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import dev.uzukip.launcher.data.AppRepository
 import dev.uzukip.launcher.model.AppCategory
 import dev.uzukip.launcher.model.AppInfo
 import dev.uzukip.launcher.model.DrawerFolder
+import dev.uzukip.launcher.model.FolderDialogStyle
 import dev.uzukip.launcher.model.LauncherSettings
+import dev.uzukip.launcher.platform.NotificationBadgeStore
 import dev.uzukip.launcher.ui.icons.AdaptiveAppIcon
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -68,118 +82,248 @@ fun FolderOpenDialog(
     apps: List<AppInfo>,
     appRepository: AppRepository,
     settings: LauncherSettings,
+    initialReorderPackage: String? = null,
+    onConsumeInitialReorder: () -> Unit = {},
     onDismiss: () -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
     onAppActions: (AppInfo) -> Unit,
+    onReorderApp: (fromPackage: String, toPackage: String) -> Unit,
+    onSortApps: (descending: Boolean) -> Unit,
     onRenameFolder: () -> Unit,
     onAddApps: () -> Unit,
     onDeleteFolder: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = scheme.surfaceContainerHigh,
-            contentColor = scheme.onSurface,
-            tonalElevation = 6.dp,
-            shadowElevation = 10.dp,
-            modifier = Modifier.fillMaxWidth()
+    val badgeCounts = if (settings.showNotificationBadges) {
+        NotificationBadgeStore.countsByPackage.collectAsState().value
+    } else {
+        emptyMap()
+    }
+    val isAmoledActive = settings.isDark(isSystemInDarkTheme()) && settings.amoledBlack
+    val isImmersive = settings.folderDialogStyle == FolderDialogStyle.IMMERSIVE
+    val iconSize = settings.drawerIconSizeDp.coerceIn(40, 64).dp
+    val labelFontSize = settings.drawerLabelSizeSp.coerceIn(10, 16).sp
+    val labelLines = if (settings.drawerTwoLineLabels) 2 else 1
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+    var isReordering by remember(folder.id) { mutableStateOf(initialReorderPackage != null) }
+    var selectedMovePackage by remember(folder.id) { mutableStateOf(initialReorderPackage) }
+
+    androidx.compose.runtime.LaunchedEffect(initialReorderPackage) {
+        if (initialReorderPackage != null) {
+            isReordering = true
+            selectedMovePackage = initialReorderPackage
+            onConsumeInitialReorder()
+        }
+    }
+
+    val folderBody: @Composable (Color, Color) -> Unit = { titleColor, mutedColor ->
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = if (isImmersive) 16.dp else 12.dp)
         ) {
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 12.dp)
+                    .padding(start = 18.dp, end = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 18.dp, end = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = folder.name,
-                            style = MaterialTheme.typography.titleLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (apps.size == 1) "1 app" else "${apps.size} apps",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = scheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(onClick = onAddApps) {
-                        Icon(Icons.Outlined.Add, contentDescription = "Add apps", tint = scheme.onSurfaceVariant)
-                    }
-                    IconButton(onClick = onRenameFolder) {
-                        Icon(Icons.Outlined.Edit, contentDescription = "Rename folder", tint = scheme.onSurfaceVariant)
-                    }
-                    IconButton(onClick = onDeleteFolder) {
-                        Icon(Icons.Outlined.Delete, contentDescription = "Delete folder", tint = scheme.error)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = folder.name,
+                        style = if (isImmersive) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
+                        color = titleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (apps.size == 1) "1 app" else "${apps.size} apps",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = mutedColor
+                    )
+                }
+                if (apps.size > 1) {
+                    Box {
+                        IconButton(onClick = { sortMenuExpanded = true }) {
+                            Icon(
+                                Icons.Rounded.SwapVert,
+                                contentDescription = "Sort folder",
+                                tint = if (isReordering) scheme.primary else mutedColor
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = sortMenuExpanded,
+                            onDismissRequest = { sortMenuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(if (isReordering) "Done reordering" else "Reorder manually") },
+                                onClick = {
+                                    sortMenuExpanded = false
+                                    isReordering = !isReordering
+                                    selectedMovePackage = null
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Sort A-Z") },
+                                onClick = {
+                                    sortMenuExpanded = false
+                                    isReordering = false
+                                    selectedMovePackage = null
+                                    onSortApps(false)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Sort Z-A") },
+                                onClick = {
+                                    sortMenuExpanded = false
+                                    isReordering = false
+                                    selectedMovePackage = null
+                                    onSortApps(true)
+                                }
+                            )
+                        }
                     }
                 }
+                IconButton(onClick = onAddApps) {
+                    Icon(Icons.Outlined.Add, contentDescription = "Add apps", tint = mutedColor)
+                }
+                IconButton(onClick = onRenameFolder) {
+                    Icon(Icons.Outlined.Edit, contentDescription = "Rename folder", tint = mutedColor)
+                }
+                IconButton(onClick = onDeleteFolder) {
+                    Icon(Icons.Outlined.Delete, contentDescription = "Delete folder", tint = scheme.error)
+                }
+            }
 
+            if (!isImmersive) {
                 HorizontalDivider(
                     color = scheme.outlineVariant.copy(alpha = 0.4f),
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
+            }
 
-                if (apps.isEmpty()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "This folder is empty.",
-                            color = scheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        TextButton(onClick = onAddApps) {
-                            Text("Add apps")
+            if (isReordering && apps.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (selectedMovePackage == null) {
+                            "Tap an app to pick up"
+                        } else {
+                            "Tap destination to move"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isImmersive) Color(0xFFBFD7FF) else scheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = {
+                            isReordering = false
+                            selectedMovePackage = null
                         }
-                    }
-                } else {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(4),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 360.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(apps, key = { it.componentKey }) { app ->
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .combinedClickable(
-                                        role = Role.Button,
-                                        onClick = {
+                        Text("Done")
+                    }
+                }
+            }
+
+            if (apps.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "This folder is empty.",
+                        color = mutedColor,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    TextButton(onClick = onAddApps) {
+                        Text("Add apps")
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(if (isImmersive) settings.drawerColumns.coerceIn(4, 6) else 4),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = if (isImmersive) 540.dp else 360.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(apps, key = { it.componentKey }) { app ->
+                        val isSelected = isReordering && selectedMovePackage == app.packageName
+                        val tileShape = RoundedCornerShape(12.dp)
+                        val highlightModifier = when {
+                            isSelected -> Modifier
+                                .background(scheme.primaryContainer.copy(alpha = 0.7f), tileShape)
+                                .border(BorderStroke(1.5.dp, scheme.primary), tileShape)
+                            isReordering -> Modifier
+                                .background(scheme.surfaceContainerHighest.copy(alpha = 0.35f), tileShape)
+                            else -> Modifier
+                        }
+                        val appBadge = if (settings.showNotificationBadges) {
+                            badgeCounts[app.packageName] ?: 0
+                        } else {
+                            0
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(tileShape)
+                                .then(highlightModifier)
+                                .combinedClickable(
+                                    role = Role.Button,
+                                    onClick = {
+                                        if (isReordering) {
+                                            val current = selectedMovePackage
+                                            when {
+                                                current == null -> selectedMovePackage = app.packageName
+                                                current == app.packageName -> selectedMovePackage = null
+                                                else -> {
+                                                    onReorderApp(current, app.packageName)
+                                                    selectedMovePackage = null
+                                                }
+                                            }
+                                        } else {
                                             onDismiss()
                                             onLaunchApp(app)
-                                        },
-                                        onLongClick = { onAppActions(app) }
-                                    )
-                                    .padding(horizontal = 2.dp, vertical = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                AdaptiveAppIcon(
-                                    app = app,
-                                    appRepository = appRepository,
-                                    appearance = settings.iconAppearance,
-                                    size = 48.dp,
-                                    modifier = Modifier.clearAndSetSemantics {}
+                                        }
+                                    },
+                                    onLongClick = {
+                                        if (!isReordering) onAppActions(app)
+                                    }
                                 )
+                                .padding(horizontal = 4.dp, vertical = 5.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            AdaptiveAppIcon(
+                                app = app,
+                                appRepository = appRepository,
+                                appearance = settings.iconAppearance,
+                                size = iconSize,
+                                badgeCount = appBadge,
+                                showBadgeCount = settings.showNotificationCount,
+                                modifier = Modifier.clearAndSetSemantics {}
+                            )
+                            if (settings.showDrawerLabels) {
                                 Text(
                                     text = app.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = labelFontSize,
+                                        lineHeight = (settings.drawerLabelSizeSp.coerceIn(10, 16) + 3).sp
+                                    ),
+                                    color = titleColor,
+                                    minLines = labelLines,
+                                    maxLines = labelLines,
                                     overflow = TextOverflow.Ellipsis,
                                     textAlign = TextAlign.Center
                                 )
@@ -187,6 +331,44 @@ fun FolderOpenDialog(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    if (isImmersive) {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(if (isAmoledActive) Color(0xF2000000) else Color(0xD90B0E17))
+                    .clickable(onClick = onDismiss)
+                    .safeDrawingPadding()
+                    .padding(horizontal = 12.dp, vertical = 20.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = false, onClick = {})
+                ) {
+                    folderBody(Color.White, Color(0xFFB7C0D6))
+                }
+            }
+        }
+    } else {
+        Dialog(onDismissRequest = onDismiss) {
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = scheme.surfaceContainerHigh,
+                contentColor = scheme.onSurface,
+                tonalElevation = 6.dp,
+                shadowElevation = 10.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                folderBody(scheme.onSurface, scheme.onSurfaceVariant)
             }
         }
     }
@@ -436,7 +618,7 @@ fun AddAppsToFolderDialog(
                         .heightIn(max = 380.dp),
                     contentPadding = PaddingValues(vertical = 6.dp)
                 ) {
-                    items(candidateApps, key = { it.packageName }) { app ->
+                    items(candidateApps, key = { it.componentKey }) { app ->
                         val checked = app.packageName in inFolder
                         Row(
                             modifier = Modifier

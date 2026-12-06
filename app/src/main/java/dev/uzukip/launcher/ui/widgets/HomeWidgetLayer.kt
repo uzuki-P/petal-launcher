@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
+import dev.uzukip.launcher.diagnostics.CrashLogStore
 import dev.uzukip.launcher.model.HomeWidgetItem
 import kotlin.math.roundToInt
 
@@ -56,7 +57,7 @@ import kotlin.math.roundToInt
 fun HomeWidgetCanvas(
     widgets: List<HomeWidgetItem>,
     editingWidgetId: Int?,
-    getOrCreateHostView: (Int, AppWidgetProviderInfo) -> PetalAppWidgetHostView,
+    getOrCreateHostView: (Int, AppWidgetProviderInfo) -> PetalAppWidgetHostView?,
     onEnterEditMode: (Int) -> Unit,
     onExitEditMode: () -> Unit,
     onUpdateWidget: (HomeWidgetItem) -> Unit,
@@ -76,7 +77,11 @@ fun HomeWidgetCanvas(
 
         widgets.forEach { widget ->
             val providerInfo = remember(widget.appWidgetId) {
-                appWidgetManager.getAppWidgetInfo(widget.appWidgetId)
+                runCatching { appWidgetManager.getAppWidgetInfo(widget.appWidgetId) }
+                    .onFailure { err ->
+                        CrashLogStore.log("Widgets", "getAppWidgetInfo failed for ${widget.appWidgetId}", err)
+                    }
+                    .getOrNull()
             }
             if (providerInfo != null) {
                 val isEditing = editingWidgetId == widget.appWidgetId
@@ -113,7 +118,7 @@ private fun PlacedWidgetBox(
     cellHeightPx: Float,
     canvasWidthPx: Float,
     canvasHeightPx: Float,
-    getOrCreateHostView: (Int, AppWidgetProviderInfo) -> PetalAppWidgetHostView,
+    getOrCreateHostView: (Int, AppWidgetProviderInfo) -> PetalAppWidgetHostView?,
     onLongPress: () -> Unit,
     onCommitWidget: (HomeWidgetItem) -> Unit,
     onRemove: () -> Unit,
@@ -143,7 +148,7 @@ private fun PlacedWidgetBox(
 
     val hostView = remember(widget.appWidgetId, providerInfo) {
         getOrCreateHostView(widget.appWidgetId, providerInfo)
-    }
+    } ?: return
 
     LaunchedEffect(hostView, widthDpInt, heightDpInt) {
         updateWidgetHostSize(hostView, widthDpInt, heightDpInt)

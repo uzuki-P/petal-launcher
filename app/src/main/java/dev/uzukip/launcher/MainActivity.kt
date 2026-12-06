@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -14,11 +15,16 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -40,6 +46,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -52,11 +60,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import dev.uzukip.launcher.data.LauncherPreferencesRepository
+import dev.uzukip.launcher.diagnostics.CrashLogStore
 import dev.uzukip.launcher.model.AppInfo
+import dev.uzukip.launcher.model.DrawerTransitionStyle
 import dev.uzukip.launcher.model.HomeWidgetItem
 import dev.uzukip.launcher.model.LauncherOverlay
+import dev.uzukip.launcher.model.StatusBarIconStyle
 import dev.uzukip.launcher.platform.AndroidHaptics
 import dev.uzukip.launcher.platform.MatchSystemBarsToTheme
+import dev.uzukip.launcher.platform.NotificationBadgeStore
 import dev.uzukip.launcher.platform.supportsWallpaperColors
 import dev.uzukip.launcher.platform.wallpaperColorScheme
 import dev.uzukip.launcher.ui.LauncherViewModel
@@ -105,6 +117,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLogStore.log("MainActivity", "onCreate savedState=${savedInstanceState != null}")
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -125,14 +138,29 @@ class MainActivity : FragmentActivity() {
             val systemDark = isSystemInDarkTheme()
             val isExpressiveDark = uiState.settings.isDark(systemDark)
             val wallpaperScheme = wallpaperColorScheme(dark = isExpressiveDark)
-            val useDarkSystemBarIcons = when (uiState.activeOverlay) {
+            val autoDarkSystemBarIcons = when (uiState.activeOverlay) {
                 LauncherOverlay.SETTINGS, LauncherOverlay.HIDDEN_VAULT -> !isExpressiveDark
                 LauncherOverlay.DRAWER ->
                     uiState.settings.surfaceStyle == dev.uzukip.launcher.model.SurfaceStyle.MATERIAL_EXPRESSIVE && !isExpressiveDark
                 LauncherOverlay.NONE -> false
             }
+            val useDarkSystemBarIcons = when (uiState.settings.statusBarIconStyle) {
+                StatusBarIconStyle.AUTO -> autoDarkSystemBarIcons
+                StatusBarIconStyle.DARK -> true
+                StatusBarIconStyle.LIGHT -> false
+            }
 
-            MatchSystemBarsToTheme(activity = this, darkIcons = useDarkSystemBarIcons)
+            LaunchedEffect(uiState.settings.showNotificationBadges) {
+                NotificationBadgeStore.setEnabled(uiState.settings.showNotificationBadges)
+            }
+
+            MatchSystemBarsToTheme(
+                activity = this,
+                darkStatusIcons = useDarkSystemBarIcons,
+                darkNavIcons = autoDarkSystemBarIcons,
+                statusBarVisibility = uiState.settings.statusBarVisibility,
+                lockPortrait = uiState.settings.lockPortrait
+            )
 
             PetalLauncherTheme(
                 settings = uiState.settings,
@@ -143,9 +171,25 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val isHomeIntent = intent.action == Intent.ACTION_MAIN &&
+            (intent.hasCategory(Intent.CATEGORY_HOME) || intent.hasCategory(Intent.CATEGORY_LAUNCHER))
+        if (isHomeIntent) {
+            pendingHideApp = null
+            editingWidgetId = null
+            if (viewModel.uiState.value.activeOverlay != LauncherOverlay.NONE) {
+                closeOverlay()
+            }
+        }
+    }
+
     override fun onStart() {
         super.onStart()
-        runCatching { appWidgetHost.startListening() }
+        runCatching { appWidgetHost.startListening() }.onFailure { err ->
+            CrashLogStore.log("Widgets", "startListening failed", err)
+        }
     }
 
     override fun onStop() {
@@ -156,7 +200,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onDestroy() {
         widgetHostViews.clear()
-        unregisterReceiver(packageReceiver)
+        runCatching { unregisterReceiver(packageReceiver) }
         super.onDestroy()
     }
 
@@ -299,13 +343,17 @@ class MainActivity : FragmentActivity() {
     private fun getOrCreateWidgetHostView(
         appWidgetId: Int,
         providerInfo: AppWidgetProviderInfo
-    ): PetalAppWidgetHostView {
-        return widgetHostViews.getOrPut(appWidgetId) {
+    ): PetalAppWidgetHostView? {
+        widgetHostViews[appWidgetId]?.let { return it }
+        return runCatching {
             val view = appWidgetHost.createView(applicationContext, appWidgetId, providerInfo)
                 as PetalAppWidgetHostView
             view.setAppWidget(appWidgetId, providerInfo)
+            widgetHostViews[appWidgetId] = view
             view
-        }
+        }.onFailure { err ->
+            CrashLogStore.log("Widgets", "createView failed for widget $appWidgetId", err)
+        }.getOrNull()
     }
 
     private fun removeWidget(appWidgetId: Int) {
@@ -361,6 +409,8 @@ class MainActivity : FragmentActivity() {
         val session = vaultSession
         val wallpaperSupported = remember { supportsWallpaperColors() }
         val vibrationSupported = remember { haptics.isSupported }
+        val amplitudeSupported = remember { haptics.hasAmplitudeControl }
+        val triggerHaptic: () -> Unit = { haptics.feedback(viewModel.uiState.value.settings) }
 
         BackHandler {
             when {
@@ -370,11 +420,42 @@ class MainActivity : FragmentActivity() {
             }
         }
 
+        val transitionStyle = uiState.settings.drawerTransitionStyle
+        val isHomeVisible = activeOverlay == LauncherOverlay.NONE
+        val isDrawerActive = activeOverlay == LauncherOverlay.DRAWER
         val homeAlpha by animateFloatAsState(
-            targetValue = if (activeOverlay == LauncherOverlay.NONE) 1f else 0f,
-            animationSpec = tween(durationMillis = 120),
+            targetValue = when {
+                isHomeVisible -> 1f
+                isDrawerActive && transitionStyle == DrawerTransitionStyle.BLUR -> 0.45f
+                else -> 0f
+            },
+            animationSpec = tween(durationMillis = if (transitionStyle == DrawerTransitionStyle.NONE) 0 else 140),
             label = "homeAlpha"
         )
+        val homeScale by animateFloatAsState(
+            targetValue = if (isDrawerActive && transitionStyle == DrawerTransitionStyle.ZOOM) 0.94f else 1f,
+            animationSpec = tween(durationMillis = 150),
+            label = "homeScale"
+        )
+        val homeBlur by animateDpAsState(
+            targetValue = if (isDrawerActive && transitionStyle == DrawerTransitionStyle.BLUR) 16.dp else 0.dp,
+            animationSpec = tween(durationMillis = 150),
+            label = "homeBlur"
+        )
+        val homeModifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                scaleX = homeScale
+                scaleY = homeScale
+            }
+            .let { mod ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && homeBlur > 0.dp) {
+                    mod.blur(homeBlur)
+                } else {
+                    mod
+                }
+            }
+            .alpha(homeAlpha)
 
         Box(Modifier.fillMaxSize()) {
             HomeScreen(
@@ -416,10 +497,14 @@ class MainActivity : FragmentActivity() {
                 onSetDockSlot = viewModel::setDockSlot,
                 onOpenWallpaper = appRepository::openWallpaperPicker,
                 onOpenDefaultLauncherSettings = appRepository::openDefaultLauncherSettings,
-                modifier = Modifier.fillMaxSize().alpha(homeAlpha)
+                onHapticFeedback = triggerHaptic,
+                modifier = homeModifier
             )
 
-            LauncherLayer(activeOverlay == LauncherOverlay.DRAWER) {
+            LauncherLayer(
+                visible = activeOverlay == LauncherOverlay.DRAWER,
+                transitionStyle = transitionStyle
+            ) {
                 AppDrawerSheet(
                     uiState = uiState,
                     appRepository = appRepository,
@@ -441,11 +526,14 @@ class MainActivity : FragmentActivity() {
                     onDeleteFolder = viewModel::deleteFolder,
                     onAddAppToFolder = viewModel::addAppToFolder,
                     onRemoveAppFromFolder = viewModel::removeAppFromFolder,
+                    onReorderFolderApp = viewModel::reorderFolderApp,
+                    onSortFolderApps = viewModel::sortFolderApps,
                     onEnableCustomOrder = viewModel::enableCustomOrderForCategory,
                     onReorderCategoryEntry = viewModel::reorderCategoryEntry,
                     onResetCategoryAutoSort = viewModel::resetCategoryToAutoSort,
                     onOpenHiddenVault = ::openVault,
                     onOpenSettings = viewModel::openSettings,
+                    onHapticFeedback = triggerHaptic,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -495,7 +583,8 @@ class MainActivity : FragmentActivity() {
                     appRepository = appRepository,
                     supportsWallpaperColors = wallpaperSupported,
                     supportsVibration = vibrationSupported,
-                    onVibrationPreview = { ms -> haptics.preview(ms) },
+                    supportsAmplitudeControl = amplitudeSupported,
+                    onVibrationPreview = { ms, amp -> haptics.preview(ms, amp) },
                     onClose = ::closeOverlay,
                     onUpdateSettings = viewModel::updateSettings,
                     onUpdateIconAppearance = viewModel::updateIconAppearance,
@@ -503,7 +592,12 @@ class MainActivity : FragmentActivity() {
                     onOpenWallpaper = appRepository::openWallpaperPicker,
                     onOpenDefaultLauncherSettings = appRepository::openDefaultLauncherSettings,
                     onOpenHiddenVault = ::openVault,
-                    onChangeVaultKey = ::changeVaultKey
+                    onChangeVaultKey = ::changeVaultKey,
+                    onHideApp = viewModel::hideApp,
+                    onUnhideApp = viewModel::unhideApp,
+                    onExportBackup = viewModel::exportBackup,
+                    onImportBackup = viewModel::importBackup,
+                    onShowStatus = viewModel::showStatus
                 )
             }
 
@@ -570,16 +664,38 @@ class MainActivity : FragmentActivity() {
 }
 
 @Composable
-private fun LauncherLayer(visible: Boolean, content: @Composable () -> Unit) {
+private fun LauncherLayer(
+    visible: Boolean,
+    transitionStyle: DrawerTransitionStyle = DrawerTransitionStyle.FADE,
+    content: @Composable () -> Unit
+) {
+    val enter = when (transitionStyle) {
+        DrawerTransitionStyle.NONE -> EnterTransition.None
+        DrawerTransitionStyle.ZOOM -> fadeIn(tween(140)) + scaleIn(
+            initialScale = 0.92f,
+            animationSpec = spring(stiffness = 750f, dampingRatio = 0.9f)
+        )
+        DrawerTransitionStyle.BLUR -> fadeIn(tween(160))
+        DrawerTransitionStyle.FADE -> fadeIn(tween(140)) + slideInVertically(
+            animationSpec = spring(stiffness = 750f, dampingRatio = 0.92f)
+        ) { it / 12 }
+    }
+    val exit = when (transitionStyle) {
+        DrawerTransitionStyle.NONE -> ExitTransition.None
+        DrawerTransitionStyle.ZOOM -> fadeOut(tween(110)) + scaleOut(
+            targetScale = 0.94f,
+            animationSpec = tween(120)
+        )
+        DrawerTransitionStyle.BLUR -> fadeOut(tween(120))
+        DrawerTransitionStyle.FADE -> fadeOut(tween(110)) + slideOutVertically(
+            animationSpec = tween(130)
+        ) { it / 12 }
+    }
     AnimatedVisibility(
         visible = visible,
         modifier = Modifier.zIndex(if (visible) 1f else 0f),
-        enter = fadeIn(tween(140)) + slideInVertically(
-            animationSpec = spring(stiffness = 750f, dampingRatio = 0.92f)
-        ) { it / 12 },
-        exit = fadeOut(tween(110)) + slideOutVertically(
-            animationSpec = tween(130)
-        ) { it / 12 }
+        enter = enter,
+        exit = exit
     ) {
         Box(
             modifier = Modifier.fillMaxSize().pointerInput(Unit) {

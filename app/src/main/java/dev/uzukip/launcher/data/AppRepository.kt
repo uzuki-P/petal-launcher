@@ -11,6 +11,7 @@ import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Process
 import android.provider.Settings
+import dev.uzukip.launcher.diagnostics.CrashLogStore
 import dev.uzukip.launcher.model.AppCategory
 import dev.uzukip.launcher.model.AppInfo
 import kotlinx.coroutines.Dispatchers
@@ -34,37 +35,59 @@ class AppRepository(private val context: Context) {
         val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
         }
-        val resolveInfos = packageManager.queryIntentActivities(launcherIntent, 0)
+        val resolveInfos = runCatching {
+            packageManager.queryIntentActivities(launcherIntent, 0)
+        }.onFailure { err ->
+            CrashLogStore.log("Apps", "queryIntentActivities failed", err)
+        }.getOrDefault(emptyList())
         val selfPackage = context.packageName
+        val installTimeByPkg = HashMap<String, Long>()
 
         resolveInfos
             .asSequence()
             .filter { it.activityInfo != null && it.activityInfo.packageName != selfPackage }
             .distinctBy { "${it.activityInfo.packageName}/${it.activityInfo.name}" }
-            .map { info ->
-                val activityInfo = info.activityInfo
-                val pkg = activityInfo.packageName
-                val act = activityInfo.name
-                val label = info.loadLabel(packageManager)?.toString()?.trim().orEmpty()
-                    .ifBlank { pkg.substringAfterLast('.') }
-                val appInfo = activityInfo.applicationInfo
-                val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-                val category = AppCategorizer.categorize(
-                    packageName = pkg,
-                    label = label,
-                    applicationInfo = appInfo,
-                    overrideCategory = categoryOverrides[pkg]
-                )
-                AppInfo(
-                    packageName = pkg,
-                    activityName = act,
-                    label = label,
-                    category = category,
-                    isSystemApp = isSystem
-                )
+            .mapNotNull { info ->
+                runCatching {
+                    val activityInfo = info.activityInfo
+                    val pkg = activityInfo.packageName
+                    val act = activityInfo.name
+                    val label = info.loadLabel(packageManager)?.toString()?.trim().orEmpty()
+                        .ifBlank { pkg.substringAfterLast('.') }
+                    val appInfo = activityInfo.applicationInfo
+                    val isSystem = appInfo != null && (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                    val firstInstallTime = if (isSystem) {
+                        0L
+                    } else {
+                        installTimeByPkg.getOrPut(pkg) {
+                            runCatching {
+                                packageManager.getPackageInfo(pkg, 0).firstInstallTime
+                            }.getOrDefault(0L)
+                        }
+                    }
+                    val category = AppCategorizer.categorize(
+                        packageName = pkg,
+                        label = label,
+                        applicationInfo = appInfo,
+                        overrideCategory = categoryOverrides[pkg]
+                    )
+                    AppInfo(
+                        packageName = pkg,
+                        activityName = act,
+                        label = label,
+                        category = category,
+                        isSystemApp = isSystem,
+                        firstInstallTimeMs = firstInstallTime
+                    )
+                }.onFailure { err ->
+                    CrashLogStore.log("Apps", "Skipping malformed app entry", err)
+                }.getOrNull()
             }
             .sortedBy { it.label.lowercase() }
             .toList()
+            .also { loaded ->
+                CrashLogStore.log("Apps", "Loaded ${loaded.size} launcher activities")
+            }
     }
 
     fun loadAppDrawable(app: AppInfo): Drawable? {

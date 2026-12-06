@@ -18,16 +18,24 @@ class AndroidHaptics(context: Context) {
     val isSupported: Boolean
         get() = vibrator?.hasVibrator() == true
 
-    fun feedback(settings: LauncherSettings) = preview(settings.vibrationMs)
+    val hasAmplitudeControl: Boolean
+        get() = vibrator?.hasAmplitudeControl() == true
 
-    fun preview(durationMs: Int) {
+    fun feedback(settings: LauncherSettings) = preview(settings.vibrationMs, settings.vibrationAmplitude)
+
+    fun preview(durationMs: Int, amplitude: Int = 255) {
         val device = vibrator ?: return
         if (!device.hasVibrator() || durationMs <= 0) return
+        val resolvedAmplitude = if (device.hasAmplitudeControl()) {
+            amplitude.coerceIn(1, 255)
+        } else {
+            VibrationEffect.DEFAULT_AMPLITUDE
+        }
         runCatching {
             device.vibrate(
                 VibrationEffect.createOneShot(
-                    durationMs.coerceIn(1, 200).toLong(),
-                    VibrationEffect.DEFAULT_AMPLITUDE
+                    durationMs.coerceIn(1, 250).toLong(),
+                    resolvedAmplitude
                 )
             )
         }

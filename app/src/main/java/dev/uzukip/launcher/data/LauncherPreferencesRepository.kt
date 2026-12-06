@@ -191,4 +191,19 @@ class LauncherPreferencesRepository(private val context: Context) {
         val current = stateFlow.first()
         return SecurityHelper.verifyKey(rawKey, current.vaultKeySalt, current.vaultKeyHash)
     }
+
+    suspend fun applyBackupPayload(payload: PetalBackupPayload) {
+        context.launcherDataStore.edit { prefs ->
+            prefs[Keys.SETTINGS] = json.encodeToString(payload.settings)
+            if (payload.dockPages.isNotEmpty()) {
+                prefs[Keys.DOCK_PAGES] = json.encodeToString(payload.dockPages)
+                prefs[Keys.DOCK_SEEDED] = "true"
+            }
+            prefs[Keys.HOME_SHORTCUTS] = json.encodeToString(payload.homeShortcuts.map { it.clamped() })
+            prefs[Keys.DRAWER_FOLDERS] = json.encodeToString(payload.drawerFolders)
+            prefs[Keys.CUSTOM_CATEGORY_ORDER] = json.encodeToString(payload.customCategoryOrder)
+            prefs[Keys.CATEGORY_OVERRIDES] = json.encodeToString(payload.categoryOverrides)
+            prefs[Keys.HIDDEN_PACKAGES] = payload.hiddenPackages.toSet()
+        }
+    }
 }

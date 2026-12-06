@@ -1,12 +1,15 @@
 package dev.uzukip.launcher.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.uzukip.launcher.data.AppRepository
 import dev.uzukip.launcher.data.AppShortcutItem
+import dev.uzukip.launcher.data.LauncherBackupManager
 import dev.uzukip.launcher.data.LauncherPreferencesRepository
 import dev.uzukip.launcher.data.PersistedLauncherState
+import dev.uzukip.launcher.diagnostics.CrashLogStore
 import dev.uzukip.launcher.model.AppCategory
 import dev.uzukip.launcher.model.AppInfo
 import dev.uzukip.launcher.model.DockPage
@@ -19,6 +22,7 @@ import dev.uzukip.launcher.model.IconAppearanceConfig
 import dev.uzukip.launcher.model.LauncherOverlay
 import dev.uzukip.launcher.model.LauncherSettings
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -26,12 +30,14 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class LauncherUiState(
     val isLoading: Boolean = true,
     val allApps: List<AppInfo> = emptyList(),
     val visibleAppsByCategory: Map<AppCategory, List<AppInfo>> = emptyMap(),
     val drawerEntriesByCategory: Map<AppCategory, List<DrawerGridEntry>> = emptyMap(),
+    val allDrawerEntries: List<DrawerGridEntry> = emptyList(),
     val drawerFolders: List<DrawerFolder> = emptyList(),
     val customOrderedCategories: Set<AppCategory> = emptySet(),
     val hiddenApps: List<AppInfo> = emptyList(),
@@ -203,11 +209,33 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
+        val allFolders = persisted.drawerFolders.map { folder ->
+            val folderApps = folder.packageNames.mapNotNull { visibleByPkg[it] }
+            DrawerGridEntry.FolderEntry(folder = folder, apps = folderApps)
+        }
+        val allFolderedPackages = allFolders
+            .flatMap { entry -> entry.apps.map { it.packageName } }
+            .toSet()
+        val allLooseApps = visible
+            .filterNot { it.packageName in allFolderedPackages }
+            .sortedBy { it.label.lowercase() }
+            .map { DrawerGridEntry.AppEntry(it) }
+        val allDrawerEntries: List<DrawerGridEntry> =
+            allFolders.sortedBy { it.folder.name.lowercase() } + allLooseApps
+
+        val visibleCategories = persisted.settings.visibleCategories
+        val effectiveSelectedCategory = if (ephemeral.selectedCategory in visibleCategories) {
+            ephemeral.selectedCategory
+        } else {
+            visibleCategories.first()
+        }
+
         return LauncherUiState(
             isLoading = loading,
             allApps = recategorized,
             visibleAppsByCategory = byCategory,
             drawerEntriesByCategory = entriesByCategory,
+            allDrawerEntries = allDrawerEntries,
             drawerFolders = persisted.drawerFolders,
             customOrderedCategories = customOrderedCategories,
             hiddenApps = hidden,
@@ -216,7 +244,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             homeShortcuts = persisted.homeShortcuts.filterNot { it.packageName in hiddenSet },
             settings = persisted.settings,
             activeOverlay = ephemeral.activeOverlay,
-            selectedCategory = ephemeral.selectedCategory,
+            selectedCategory = effectiveSelectedCategory,
             searchQuery = ephemeral.searchQuery,
             focusSearchOnOpen = ephemeral.focusSearchOnOpen,
             isVaultConfigured = persisted.isVaultConfigured,
@@ -326,6 +354,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val launched = appRepository.launchApp(app)
         if (!launched) {
             showStatus("Unable to launch ${app.label}")
+        } else if (uiState.value.settings.closeDrawerOnLaunch && activeOverlay.value == LauncherOverlay.DRAWER) {
+            closeOverlay()
         }
     }
 
@@ -333,6 +363,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val launched = appRepository.launchShortcut(shortcut.shortcutInfo)
         if (!launched) {
             showStatus("Unable to open ${shortcut.label}")
+        } else if (uiState.value.settings.closeDrawerOnLaunch && activeOverlay.value == LauncherOverlay.DRAWER) {
+            closeOverlay()
         }
     }
 
@@ -524,6 +556,35 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun reorderFolderApp(folderId: String, fromPackage: String, toPackage: String) {
+        if (fromPackage == toPackage) return
+        viewModelScope.launch {
+            val existing = prefsRepo.stateFlow.first().drawerFolders
+            val updated = existing.map { folder ->
+                if (folder.id == folderId) folder.withMovedPackage(fromPackage, toPackage) else folder
+            }
+            prefsRepo.saveDrawerFolders(updated)
+        }
+    }
+
+    fun sortFolderApps(folderId: String, descending: Boolean = false) {
+        viewModelScope.launch {
+            val existing = prefsRepo.stateFlow.first().drawerFolders
+            val target = existing.firstOrNull { it.id == folderId } ?: return@launch
+            val labelsByPkg = rawApps.value.associate { it.packageName to it.label }
+            val updated = existing.map { folder ->
+                if (folder.id == folderId) {
+                    folder.withSortedPackages(labelOf = { labelsByPkg[it] }, descending = descending)
+                } else {
+                    folder
+                }
+            }
+            prefsRepo.saveDrawerFolders(updated)
+            val orderLabel = if (descending) "Z-A" else "A-Z"
+            showStatus("Sorted \"${target.name}\" $orderLabel")
+        }
+    }
+
     fun moveFolderToCategory(folderId: String, category: AppCategory) {
         viewModelScope.launch {
             val existing = prefsRepo.stateFlow.first().drawerFolders
@@ -578,12 +639,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun handleGesture(action: GestureAction) {
+    fun handleGesture(action: GestureAction, targetPackage: String? = null) {
         when (action) {
             GestureAction.EXPAND_NOTIFICATIONS -> appRepository.expandNotificationsPanel()
             GestureAction.OPEN_SEARCH -> openDrawer(focusSearch = true)
             GestureAction.OPEN_DRAWER -> openDrawer(focusSearch = false)
             GestureAction.OPEN_SETTINGS -> openSettings()
+            GestureAction.OPEN_APP -> {
+                val isHidden = targetPackage != null && uiState.value.hiddenApps.any { it.packageName == targetPackage }
+                val app = if (isHidden) null else uiState.value.resolveApp(targetPackage)
+                if (app != null) {
+                    launchApp(app)
+                } else {
+                    showStatus("Choose an app for this gesture in Settings")
+                }
+            }
             GestureAction.NONE -> Unit
         }
     }
@@ -605,20 +675,26 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun pinAppToDock(packageName: String, pageIndex: Int) {
         viewModelScope.launch {
+            val cols = uiState.value.settings.dockColumns.coerceIn(4, 7)
             val pages = uiState.value.dockPages.toMutableList()
             while (pages.size <= pageIndex) {
-                pages.add(DockPage())
+                pages.add(DockPage(List(cols) { null }))
             }
             val slots = pages[pageIndex].slots.toMutableList()
-            if (slots.contains(packageName)) {
+            while (slots.size < cols) slots.add(null)
+            val existingIdx = slots.indexOf(packageName)
+            if (existingIdx in 0 until cols) {
                 showStatus("Already on Dock Page ${pageIndex + 1}")
                 return@launch
             }
-            val emptyIdx = slots.indexOfFirst { it == null }
+            if (existingIdx >= cols) {
+                slots[existingIdx] = null
+            }
+            val emptyIdx = (0 until cols).firstOrNull { slots[it] == null } ?: -1
             if (emptyIdx >= 0) {
                 slots[emptyIdx] = packageName
             } else {
-                slots[slots.lastIndex] = packageName
+                slots[cols - 1] = packageName
             }
             pages[pageIndex] = DockPage(slots)
             prefsRepo.saveDockPages(pages)
@@ -628,11 +704,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun setDockSlot(pageIndex: Int, slotIndex: Int, packageName: String?) {
         viewModelScope.launch {
+            val cols = maxOf(uiState.value.settings.dockColumns.coerceIn(4, 7), slotIndex + 1)
             val pages = uiState.value.dockPages.toMutableList()
             while (pages.size <= pageIndex) {
-                pages.add(DockPage())
+                pages.add(DockPage(List(cols) { null }))
             }
             val slots = pages[pageIndex].slots.toMutableList()
+            while (slots.size < cols) slots.add(null)
             if (slotIndex in slots.indices) {
                 slots[slotIndex] = packageName
                 pages[pageIndex] = DockPage(slots)
@@ -715,5 +793,48 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun clearStatus() {
         statusMessage.value = null
+    }
+
+    fun exportBackup(uri: Uri) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val state = prefsRepo.stateFlow.first()
+                    val resolver = getApplication<Application>().contentResolver
+                    resolver.openOutputStream(uri)?.use { out ->
+                        LauncherBackupManager.exportBackup(state, out)
+                    } ?: error("Unable to open destination file")
+                }
+            }
+            result.onSuccess {
+                showStatus("Backup saved (.slbk)")
+            }.onFailure { err ->
+                CrashLogStore.log("Backup", "Export failed", err)
+                showStatus("Backup failed: ${err.message ?: "unknown error"}")
+            }
+        }
+    }
+
+    fun importBackup(uri: Uri) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val context = getApplication<Application>()
+                    val state = prefsRepo.stateFlow.first()
+                    val installed = rawApps.value.map { it.packageName }.toSet()
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        LauncherBackupManager.importBackup(context, state, installed, input)
+                    } ?: error("Unable to open backup file")
+                }
+            }
+            result.onSuccess { restored ->
+                prefsRepo.applyBackupPayload(restored.payload)
+                refreshApps()
+                showStatus(restored.summary)
+            }.onFailure { err ->
+                CrashLogStore.log("Backup", "Import failed", err)
+                showStatus("Restore failed: ${err.message ?: "unsupported file"}")
+            }
+        }
     }
 }

@@ -2,10 +2,15 @@ package dev.uzukip.launcher.ui.icons
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.produceState
@@ -21,6 +26,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.uzukip.launcher.data.AppRepository
+import dev.uzukip.launcher.diagnostics.CrashLogStore
 import dev.uzukip.launcher.model.AppInfo
 import dev.uzukip.launcher.model.IconAppearanceConfig
 import kotlinx.coroutines.Dispatchers
@@ -32,23 +38,33 @@ fun AdaptiveAppIcon(
     appRepository: AppRepository,
     appearance: IconAppearanceConfig,
     size: Dp = 54.dp,
+    badgeCount: Int = 0,
+    showBadgeCount: Boolean = false,
+    highlightNew: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val sizePx = with(LocalDensity.current) { size.roundToPx().coerceIn(96, 256) }
+    val rawPx = with(LocalDensity.current) { size.roundToPx() }
+    val sizePx = if (rawPx <= 144) 128 else 192
+    val cached = AdaptiveIconRenderer.getCached(app.componentKey, appearance, sizePx)
     val bitmapState = produceState<ImageBitmap?>(
-        initialValue = null,
+        initialValue = cached,
         key1 = app.componentKey,
         key2 = appearance.cacheKey,
         key3 = sizePx
     ) {
+        if (value != null) return@produceState
         value = withContext(Dispatchers.IO) {
-            val drawable = appRepository.loadAppDrawable(app)
-            AdaptiveIconRenderer.render(
-                cacheId = app.componentKey,
-                drawable = drawable,
-                config = appearance,
-                sizePx = sizePx
-            )
+            runCatching {
+                AdaptiveIconRenderer.getCached(app.componentKey, appearance, sizePx)
+                    ?: AdaptiveIconRenderer.render(
+                        cacheId = app.componentKey,
+                        drawable = appRepository.loadAppDrawable(app),
+                        config = appearance,
+                        sizePx = sizePx
+                    )
+            }.onFailure { err ->
+                CrashLogStore.log("Icons", "Failed to render icon for ${app.componentKey}", err)
+            }.getOrNull()
         }
     }
 
@@ -79,6 +95,53 @@ fun AdaptiveAppIcon(
                     fontWeight = FontWeight.SemiBold
                 )
             }
+        }
+
+        if (badgeCount > 0) {
+            val scheme = MaterialTheme.colorScheme
+            if (showBadgeCount) {
+                val label = if (badgeCount > 99) "99+" else badgeCount.toString()
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 2.dp, y = (-2).dp)
+                        .defaultMinSize(minWidth = 17.dp, minHeight = 17.dp)
+                        .clip(CircleShape)
+                        .background(scheme.error)
+                        .border(1.5.dp, scheme.surface, CircleShape)
+                        .padding(horizontal = 4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        color = scheme.onError,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        lineHeight = 10.sp
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 1.dp, y = (-1).dp)
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(scheme.error)
+                        .border(1.5.dp, scheme.surface, CircleShape)
+                )
+            }
+        } else if (highlightNew) {
+            val scheme = MaterialTheme.colorScheme
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 1.dp, y = (-1).dp)
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(scheme.tertiary)
+                    .border(1.5.dp, scheme.surface, CircleShape)
+            )
         }
     }
 }

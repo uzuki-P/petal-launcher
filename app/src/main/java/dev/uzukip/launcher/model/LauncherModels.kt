@@ -25,10 +25,18 @@ data class AppInfo(
     val activityName: String,
     val label: String,
     val category: AppCategory,
-    val isSystemApp: Boolean = false
+    val isSystemApp: Boolean = false,
+    val firstInstallTimeMs: Long = 0L
 ) {
     val componentKey: String
         get() = "$packageName/$activityName"
+
+    fun isNewlyInstalled(nowMs: Long = System.currentTimeMillis()): Boolean =
+        !isSystemApp && firstInstallTimeMs > 0L && (nowMs - firstInstallTimeMs) in 0L..NEW_APP_WINDOW_MS
+
+    companion object {
+        private const val NEW_APP_WINDOW_MS = 3L * 24L * 60L * 60L * 1000L
+    }
 }
 
 @Serializable
@@ -68,6 +76,7 @@ enum class GestureAction(val label: String) {
     OPEN_SEARCH("Quick Search"),
     OPEN_DRAWER("App Drawer"),
     OPEN_SETTINGS("Launcher Settings"),
+    OPEN_APP("Open App"),
     NONE("None")
 }
 
@@ -90,6 +99,34 @@ data class DrawerFolder(
     val orderKey: String
         get() = "$FOLDER_KEY_PREFIX$id"
 
+    fun withMovedPackage(fromPackage: String, toPackage: String): DrawerFolder {
+        if (fromPackage == toPackage) return this
+        val mutable = packageNames.toMutableList()
+        val fromIndex = mutable.indexOf(fromPackage)
+        val toIndex = mutable.indexOf(toPackage)
+        if (fromIndex < 0 || toIndex < 0) return this
+        val moved = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, moved)
+        return copy(packageNames = mutable)
+    }
+
+    fun withSortedPackages(
+        labelOf: (String) -> String?,
+        descending: Boolean = false
+    ): DrawerFolder {
+        val comparator = compareBy<String> { labelOf(it) == null }
+            .thenBy { pkg -> (labelOf(pkg) ?: pkg).lowercase() }
+        val sorted = if (descending) {
+            val resolved = packageNames.filter { labelOf(it) != null }
+                .sortedByDescending { (labelOf(it) ?: it).lowercase() }
+            val unresolved = packageNames.filter { labelOf(it) == null }
+            resolved + unresolved
+        } else {
+            packageNames.sortedWith(comparator)
+        }
+        return copy(packageNames = sorted)
+    }
+
     companion object {
         const val FOLDER_KEY_PREFIX = "folder:"
     }
@@ -99,7 +136,7 @@ sealed interface DrawerGridEntry {
     val orderKey: String
 
     data class AppEntry(val app: AppInfo) : DrawerGridEntry {
-        override val orderKey: String get() = app.packageName
+        override val orderKey: String get() = app.componentKey
     }
 
     data class FolderEntry(
@@ -192,28 +229,99 @@ enum class VibrationStrength(val label: String) {
 }
 
 @Serializable
+enum class StatusBarVisibility(val label: String) {
+    AUTO("Auto"),
+    VISIBLE("Visible"),
+    HIDDEN("Hidden")
+}
+
+@Serializable
+enum class StatusBarIconStyle(val label: String) {
+    AUTO("Auto"),
+    DARK("Dark"),
+    LIGHT("Light")
+}
+
+@Serializable
+enum class FolderDialogStyle(val label: String) {
+    IMMERSIVE("Immersive"),
+    CENTERED("Centered")
+}
+
+@Serializable
+enum class FolderPreviewStyle(val label: String) {
+    CONTAINED("Contained"),
+    CLIPPED("Clipped"),
+    UNCLIPPED("Unclipped")
+}
+
+@Serializable
+enum class FolderBackgroundMode(val label: String) {
+    AUTO("Auto"),
+    LIGHT("Light"),
+    DARK("Dark")
+}
+
+@Serializable
+enum class DrawerTransitionStyle(val label: String) {
+    FADE("Fade"),
+    ZOOM("Zoom"),
+    BLUR("Blur"),
+    NONE("None")
+}
+
+@Serializable
 data class LauncherSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val amoledBlack: Boolean = false,
     val colorSource: ColorSource = ColorSource.WALLPAPER,
     val surfaceStyle: SurfaceStyle = SurfaceStyle.GLASS,
     val seedArgb: Long = 0xFF5B6CE1L,
     val vibrationStrength: VibrationStrength = VibrationStrength.DEFAULT,
-    val customVibrationMs: Int = 25,
+    val customVibrationMs: Int = 45,
+    val customVibrationAmplitude: Int = 255,
     val drawerColumns: Int = 5,
+    val drawerIconSizeDp: Int = 50,
+    val drawerLabelSizeSp: Int = 12,
+    val drawerTwoLineLabels: Boolean = false,
     val stackFromBottom: Boolean = true,
     val bottomRightIconFlow: Boolean = false,
     val showDrawerLabels: Boolean = true,
+    val closeDrawerOnLaunch: Boolean = true,
+    val showPlayStoreIcon: Boolean = true,
+    val highlightNewApps: Boolean = true,
+    val folderDialogStyle: FolderDialogStyle = FolderDialogStyle.IMMERSIVE,
+    val folderPreviewStyle: FolderPreviewStyle = FolderPreviewStyle.CONTAINED,
+    val folderBackgroundMode: FolderBackgroundMode = FolderBackgroundMode.AUTO,
+    val dockColumns: Int = 5,
+    val dockIconSizeDp: Int = 48,
     val showDockLabels: Boolean = false,
     val showDockBackground: Boolean = true,
     val showDockPageIndicator: Boolean = true,
     val dockCornerRadiusDp: Float = 28f,
     val dockUseCustomColor: Boolean = false,
     val dockBackgroundColor: Long = 0xFF121622L,
+    val statusBarVisibility: StatusBarVisibility = StatusBarVisibility.AUTO,
+    val statusBarIconStyle: StatusBarIconStyle = StatusBarIconStyle.AUTO,
+    val lockPortrait: Boolean = false,
+    val drawerTransitionStyle: DrawerTransitionStyle = DrawerTransitionStyle.FADE,
+    val showNotificationBadges: Boolean = true,
+    val showNotificationCount: Boolean = false,
     val rememberLastCategory: Boolean = true,
     val lastCategoryId: String = AppCategory.COMMUNICATION.id,
+    val showCategoryBar: Boolean = true,
+    val hiddenCategoryIds: Set<String> = emptySet(),
     val dockGlassOpacity: Float = 0.68f,
+    val swipeUpAction: GestureAction = GestureAction.OPEN_DRAWER,
+    val swipeUpAppPackage: String? = null,
     val swipeDownAction: GestureAction = GestureAction.EXPAND_NOTIFICATIONS,
+    val swipeDownAppPackage: String? = null,
+    val swipeLeftAction: GestureAction = GestureAction.NONE,
+    val swipeLeftAppPackage: String? = null,
+    val swipeRightAction: GestureAction = GestureAction.NONE,
+    val swipeRightAppPackage: String? = null,
     val doubleTapAction: GestureAction = GestureAction.OPEN_SEARCH,
+    val doubleTapAppPackage: String? = null,
     val iconAppearance: IconAppearanceConfig = IconAppearanceConfig(),
     val biometricEnabled: Boolean = true,
     val requireKeyAndBiometric: Boolean = false
@@ -221,10 +329,19 @@ data class LauncherSettings(
     val vibrationMs: Int
         get() = when (vibrationStrength) {
             VibrationStrength.OFF -> 0
-            VibrationStrength.LIGHT -> 12
-            VibrationStrength.DEFAULT -> 25
-            VibrationStrength.STRONG -> 50
-            VibrationStrength.CUSTOM -> customVibrationMs.coerceIn(1, 200)
+            VibrationStrength.LIGHT -> 18
+            VibrationStrength.DEFAULT -> 35
+            VibrationStrength.STRONG -> 65
+            VibrationStrength.CUSTOM -> customVibrationMs.coerceIn(1, 250)
+        }
+
+    val vibrationAmplitude: Int
+        get() = when (vibrationStrength) {
+            VibrationStrength.OFF -> 0
+            VibrationStrength.LIGHT -> 140
+            VibrationStrength.DEFAULT -> 210
+            VibrationStrength.STRONG -> 255
+            VibrationStrength.CUSTOM -> customVibrationAmplitude.coerceIn(40, 255)
         }
 
     fun isDark(systemDark: Boolean): Boolean = when (themeMode) {
@@ -232,6 +349,11 @@ data class LauncherSettings(
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
+
+    val visibleCategories: List<AppCategory>
+        get() = AppCategory.entries
+            .filterNot { it.id in hiddenCategoryIds }
+            .ifEmpty { listOf(AppCategory.COMMUNICATION) }
 }
 
 enum class LauncherOverlay {
