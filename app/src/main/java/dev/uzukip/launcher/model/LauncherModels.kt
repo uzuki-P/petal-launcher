@@ -438,7 +438,8 @@ data class LauncherSettings(
     val doubleTapAppPackage: String? = null,
     val iconAppearance: IconAppearanceConfig = IconAppearanceConfig(),
     val biometricEnabled: Boolean = true,
-    val requireKeyAndBiometric: Boolean = false
+    val requireKeyAndBiometric: Boolean = false,
+    val diagnosticLoggingEnabled: Boolean = true
 ) {
     val vibrationMs: Int
         get() = when (vibrationStrength) {

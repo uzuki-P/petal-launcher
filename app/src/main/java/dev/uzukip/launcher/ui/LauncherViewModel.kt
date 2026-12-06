@@ -343,6 +343,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         )
     }
 
+    fun prepareDrawerForDrag() {
+        val current = uiState.value
+        if (!current.settings.rememberLastCategory) {
+            selectedCategoryId.value = current.settings.visibleDrawerCategories.first().id
+        }
+        focusSearchOnOpen.value = false
+        searchQuery.value = ""
+    }
+
     fun openDrawer(focusSearch: Boolean = false) {
         val current = uiState.value
         if (!current.settings.rememberLastCategory) {

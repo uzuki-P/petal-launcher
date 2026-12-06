@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -54,11 +55,13 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SportsEsports
@@ -148,6 +151,7 @@ import dev.uzukip.launcher.model.ThemeMode
 import dev.uzukip.launcher.model.VibrationStrength
 import dev.uzukip.launcher.platform.NotificationBadgeStore
 import dev.uzukip.launcher.ui.LauncherUiState
+import dev.uzukip.launcher.ui.components.verticalScrollEdgeShadows
 import dev.uzukip.launcher.ui.hidden.VaultKeyField
 import dev.uzukip.launcher.ui.hidden.vaultKeyValidation
 import dev.uzukip.launcher.ui.icons.AdaptiveAppIcon
@@ -213,9 +217,12 @@ fun SettingsOverlay(
         }
     }
     var currentSection by rememberSaveable { mutableStateOf(initialSection) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     androidx.compose.runtime.LaunchedEffect(isActive, initialSection) {
         if (isActive) {
             currentSection = initialSection
+        } else {
+            searchQuery = ""
         }
     }
     var iconReturnSection by rememberSaveable { mutableStateOf(SettingsSection.GLOBAL_APPEARANCE) }
@@ -233,8 +240,26 @@ fun SettingsOverlay(
         }
     }
 
-    BackHandler(enabled = isActive && currentSection != SettingsSection.HOME) {
-        currentSection = parentSectionOf(currentSection)
+    val routeToSection: (SettingsRoute) -> SettingsSection = { route ->
+        when (route) {
+            SettingsRoute.HOME, SettingsRoute.VERSION_INFO -> SettingsSection.HOME
+            SettingsRoute.APPEARANCE -> SettingsSection.GLOBAL_APPEARANCE
+            SettingsRoute.ICONS -> SettingsSection.ICONS
+            SettingsRoute.GESTURES -> SettingsSection.GESTURES
+            SettingsRoute.BACKUP -> SettingsSection.BACKUP
+            SettingsRoute.HOME_SCREEN -> SettingsSection.HOME_SCREEN
+            SettingsRoute.DRAWER -> SettingsSection.APP_PAGE
+            SettingsRoute.SECURITY -> SettingsSection.SECURITY
+            SettingsRoute.TROUBLESHOOTING -> SettingsSection.TROUBLESHOOTING
+        }
+    }
+
+    BackHandler(enabled = isActive && (currentSection != SettingsSection.HOME || searchQuery.isNotBlank())) {
+        if (currentSection != SettingsSection.HOME) {
+            currentSection = parentSectionOf(currentSection)
+        } else {
+            searchQuery = ""
+        }
     }
 
     AnimatedContent(
@@ -290,7 +315,15 @@ fun SettingsOverlay(
                     .padding(innerPadding)
                     .consumeWindowInsets(innerPadding)
                     .imePadding()
-                    .then(if (useVerticalScroll) Modifier.verticalScroll(scrollState) else Modifier)
+                    .then(
+                        if (useVerticalScroll) {
+                            Modifier
+                                .verticalScrollEdgeShadows(scrollState)
+                                .verticalScroll(scrollState)
+                        } else {
+                            Modifier
+                        }
+                    )
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(if (isHome) 20.dp else 12.dp)
             ) {
@@ -298,7 +331,16 @@ fun SettingsOverlay(
                     SettingsSection.HOME -> SettingsHome(
                         uiState = uiState,
                         supportsWallpaperColors = supportsWallpaperColors,
+                        searchQuery = searchQuery,
+                        onSearchQueryChange = { searchQuery = it },
                         onNavigate = { currentSection = it },
+                        onNavigateRoute = { route ->
+                            val target = routeToSection(route)
+                            if (target == SettingsSection.ICONS) {
+                                iconReturnSection = SettingsSection.HOME
+                            }
+                            currentSection = target
+                        },
                         onOpenWallpaper = onOpenWallpaper
                     )
                     SettingsSection.GLOBAL_APPEARANCE -> GlobalAppearanceSettings(
@@ -359,6 +401,10 @@ fun SettingsOverlay(
                         onUnhideApp = onUnhideApp
                     )
                     SettingsSection.TROUBLESHOOTING -> TroubleshootingSettings(
+                        diagnosticLoggingEnabled = uiState.settings.diagnosticLoggingEnabled,
+                        onToggleDiagnosticLogging = { enabled ->
+                            onUpdateSettings { it.copy(diagnosticLoggingEnabled = enabled) }
+                        },
                         onOpenDefaultLauncherSettings = onOpenDefaultLauncherSettings,
                         onShowStatus = onShowStatus
                     )
@@ -389,11 +435,81 @@ private data class SettingsLink(
 private fun SettingsHome(
     uiState: LauncherUiState,
     supportsWallpaperColors: Boolean,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
     onNavigate: (SettingsSection) -> Unit,
+    onNavigateRoute: (SettingsRoute) -> Unit,
     onOpenWallpaper: () -> Unit
 ) {
     val settings = uiState.settings
     val colors = MaterialTheme.colorScheme
+
+    OutlinedTextField(
+        value = searchQuery,
+        onValueChange = onSearchQueryChange,
+        placeholder = { Text("Search settings") },
+        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+        trailingIcon = if (searchQuery.isNotEmpty()) {
+            {
+                IconButton(onClick = { onSearchQueryChange("") }) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                }
+            }
+        } else {
+            null
+        },
+        singleLine = true,
+        shape = RoundedCornerShape(28.dp),
+        modifier = Modifier.fillMaxWidth()
+    )
+
+    if (searchQuery.isNotBlank()) {
+        val results = remember(searchQuery) { SettingsSearch.search(searchQuery) }
+        if (results.isEmpty()) {
+            SettingsCard("Search Results") {
+                Text(
+                    text = "No settings match \"${searchQuery.trim()}\".",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant
+                )
+            }
+        } else {
+            val links = results.map { entry ->
+                val icon = when {
+                    entry.isWallpaperAction -> Icons.Rounded.Wallpaper
+                    entry.route == SettingsRoute.APPEARANCE -> Icons.Rounded.Palette
+                    entry.route == SettingsRoute.ICONS -> Icons.Rounded.AutoAwesomeMosaic
+                    entry.route == SettingsRoute.GESTURES -> Icons.Rounded.TouchApp
+                    entry.route == SettingsRoute.BACKUP -> Icons.Rounded.Backup
+                    entry.route == SettingsRoute.HOME_SCREEN -> Icons.Rounded.Home
+                    entry.route == SettingsRoute.DRAWER -> Icons.Rounded.Apps
+                    entry.route == SettingsRoute.SECURITY -> Icons.Rounded.Shield
+                    entry.route == SettingsRoute.TROUBLESHOOTING -> Icons.Rounded.BugReport
+                    else -> Icons.Rounded.Settings
+                }
+                val badgeColor = when (entry.route) {
+                    SettingsRoute.APPEARANCE, SettingsRoute.DRAWER -> colors.primaryContainer
+                    SettingsRoute.GESTURES, SettingsRoute.SECURITY -> colors.secondaryContainer
+                    SettingsRoute.TROUBLESHOOTING -> colors.errorContainer
+                    else -> colors.tertiaryContainer
+                }
+                SettingsLink(
+                    title = entry.title,
+                    icon = icon,
+                    badgeColor = badgeColor,
+                    subtitle = entry.sectionTitle,
+                    showChevron = !entry.isWallpaperAction,
+                    onClick = {
+                        if (entry.isWallpaperAction) onOpenWallpaper()
+                        else onNavigateRoute(entry.route)
+                    }
+                )
+            }
+            SettingsLinkGroup("Search Results", *links.toTypedArray())
+        }
+        return
+    }
+
     val colorSource = settings.colorSource.availableSource(supportsWallpaperColors)
     val dockLabels = if (settings.showDockLabels) "on" else "off"
     val dockPages = uiState.dockPages.size
@@ -456,10 +572,11 @@ private fun SettingsHome(
     val context = LocalContext.current
     val crashCount = remember(uiState.activeOverlay) { CrashLogStore.listCrashReports(context).size }
     val eventCount = remember(uiState.activeOverlay) { CrashLogStore.readRecentEvents(context).size }
-    val troubleshootingSubtitle = if (crashCount > 0) {
-        "$crashCount crash ${if (crashCount == 1) "report" else "reports"} · $eventCount log lines"
-    } else {
-        "Default launcher · Logs & crash reports"
+    val loggingEnabled = uiState.settings.diagnosticLoggingEnabled
+    val troubleshootingSubtitle = when {
+        !loggingEnabled -> "Logging off · Default launcher"
+        crashCount > 0 -> "$crashCount crash ${if (crashCount == 1) "report" else "reports"} · $eventCount log lines"
+        else -> "Default launcher · Logs & crash reports"
     }
 
     SettingsLinkGroup(
@@ -1462,10 +1579,13 @@ private fun ColumnScope.ManageHiddenAppsSettings(
         color = colors.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 4.dp)
     )
+    val hiddenListState = rememberLazyListState()
     LazyColumn(
+        state = hiddenListState,
         modifier = Modifier
             .fillMaxWidth()
-            .weight(1f),
+            .weight(1f)
+            .verticalScrollEdgeShadows(hiddenListState),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         items(filtered, key = { it.packageName }) { app ->
@@ -1567,6 +1687,8 @@ private fun BackupSettings(
 
 @Composable
 private fun TroubleshootingSettings(
+    diagnosticLoggingEnabled: Boolean,
+    onToggleDiagnosticLogging: (Boolean) -> Unit,
     onOpenDefaultLauncherSettings: () -> Unit,
     onShowStatus: (String) -> Unit
 ) {
@@ -1581,6 +1703,19 @@ private fun TroubleshootingSettings(
         OutlinedButton(onClick = onOpenDefaultLauncherSettings, modifier = Modifier.fillMaxWidth()) {
             Text("Set or Reset Default Launcher")
         }
+    }
+
+    SettingsCard("Logging") {
+        SettingsToggle(
+            label = "Diagnostic logging",
+            checked = diagnosticLoggingEnabled,
+            subtitle = "Auto-rotates at ${CrashLogStore.MAX_EVENT_LINES} runtime log lines and ${CrashLogStore.MAX_CRASH_FILES} crash reports",
+            onCheckedChange = { enabled ->
+                CrashLogStore.setEnabled(context, enabled)
+                onToggleDiagnosticLogging(enabled)
+                onShowStatus(if (enabled) "Diagnostic logging enabled" else "Diagnostic logging disabled")
+            }
+        )
     }
 
     fun copyText(label: String, text: String, toastMsg: String) {

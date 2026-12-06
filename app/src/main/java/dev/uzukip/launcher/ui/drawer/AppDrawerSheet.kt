@@ -133,11 +133,13 @@ import dev.uzukip.launcher.model.DrawerFolder
 import dev.uzukip.launcher.model.DrawerGridEntry
 import dev.uzukip.launcher.model.FolderBackgroundMode
 import dev.uzukip.launcher.model.FolderPreviewStyle
+import dev.uzukip.launcher.model.LauncherOverlay
 import dev.uzukip.launcher.model.LauncherSettings
 import dev.uzukip.launcher.model.SurfaceStyle
 import dev.uzukip.launcher.platform.NotificationBadgeStore
 import dev.uzukip.launcher.ui.LauncherUiState
 import dev.uzukip.launcher.ui.components.AppActionDialog
+import dev.uzukip.launcher.ui.components.verticalScrollEdgeShadows
 import dev.uzukip.launcher.ui.icons.AdaptiveAppIcon
 import dev.uzukip.launcher.ui.icons.LauncherIconGlyphs
 import dev.uzukip.launcher.ui.theme.GlassColors
@@ -291,6 +293,14 @@ fun AppDrawerSheet(
     )
     var closedByPull by remember { mutableStateOf(false) }
     var listScrolledInGesture by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.activeOverlay) {
+        if (uiState.activeOverlay == LauncherOverlay.DRAWER) {
+            closedByPull = false
+            pullDownPx = 0f
+            listScrolledInGesture = false
+        }
+    }
 
     val pullToCloseConnection = remember(closePullThresholdPx, instantClosePullPx) {
         object : NestedScrollConnection {
@@ -1202,7 +1212,9 @@ private fun DrawerGrid(
             state = gridState,
             columns = GridCells.Fixed(settings.drawerColumns.coerceIn(4, 6)),
             reverseLayout = bottomRightFlow,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScrollEdgeShadows(gridState, reverseLayout = bottomRightFlow),
             contentPadding = PaddingValues(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalArrangement = if (bottomRightFlow) {
@@ -1610,6 +1622,7 @@ private fun CategorySideRail(
     val tabCount = categories.size.coerceAtLeast(1)
     val visualSelectedIndex = (((pagerState.currentPage + pagerState.currentPageOffsetFraction.roundToInt()) % tabCount) + tabCount) % tabCount
     val railWidth = if (showLabels) 62.dp else 48.dp
+    val railScrollState = rememberScrollState()
 
     Column(
         modifier = modifier
@@ -1620,7 +1633,8 @@ private fun CategorySideRail(
                 glassAlpha = 0.78f,
                 tint = GlassColors.SurfaceElevated
             )
-            .verticalScroll(rememberScrollState())
+            .verticalScrollEdgeShadows(railScrollState, shadowHeight = 14.dp)
+            .verticalScroll(railScrollState)
             .padding(4.dp)
             .selectableGroup(),
         verticalArrangement = Arrangement.spacedBy(4.dp),

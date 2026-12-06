@@ -17,7 +17,7 @@ import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -39,9 +39,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +51,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -74,6 +78,7 @@ import dev.uzukip.launcher.platform.wallpaperColorScheme
 import dev.uzukip.launcher.ui.LauncherViewModel
 import dev.uzukip.launcher.ui.components.HideAppAuthDialog
 import dev.uzukip.launcher.ui.drawer.AppDrawerSheet
+import dev.uzukip.launcher.ui.drawer.DrawerDragMath
 import dev.uzukip.launcher.ui.hidden.HiddenAppsOverlay
 import dev.uzukip.launcher.ui.home.HomeScreen
 import dev.uzukip.launcher.ui.settings.SettingsOverlay
@@ -82,6 +87,7 @@ import dev.uzukip.launcher.ui.widgets.PetalAppWidgetHost
 import dev.uzukip.launcher.ui.widgets.PetalAppWidgetHostView
 import java.io.IOException
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -152,6 +158,9 @@ class MainActivity : FragmentActivity() {
 
             LaunchedEffect(uiState.settings.showNotificationBadges) {
                 NotificationBadgeStore.setEnabled(uiState.settings.showNotificationBadges)
+            }
+            LaunchedEffect(uiState.settings.diagnosticLoggingEnabled) {
+                CrashLogStore.setEnabled(applicationContext, uiState.settings.diagnosticLoggingEnabled)
             }
 
             MatchSystemBarsToTheme(
@@ -421,27 +430,66 @@ class MainActivity : FragmentActivity() {
         }
 
         val transitionStyle = uiState.settings.drawerTransitionStyle
-        val isHomeVisible = activeOverlay == LauncherOverlay.NONE
-        val isDrawerActive = activeOverlay == LauncherOverlay.DRAWER
-        val homeAlpha by animateFloatAsState(
-            targetValue = when {
-                isHomeVisible -> 1f
-                isDrawerActive && transitionStyle == DrawerTransitionStyle.BLUR -> 0.45f
-                else -> 0f
-            },
+        val coroutineScope = rememberCoroutineScope()
+        val density = LocalDensity.current
+        val minTravelPx = with(density) { DrawerDragMath.MIN_TRAVEL_DP.dp.toPx() }
+        val maxTravelPx = with(density) { DrawerDragMath.MAX_TRAVEL_DP.dp.toPx() }
+        val defaultHeightPx = with(density) { 780.dp.toPx() }
+        var containerHeightPx by remember { mutableFloatStateOf(0f) }
+        val travelPx = DrawerDragMath.computeTravelPx(
+            containerHeightPx = containerHeightPx.takeIf { it > 0f } ?: defaultHeightPx,
+            minTravelPx = minTravelPx,
+            maxTravelPx = maxTravelPx
+        )
+        val drawerProgress = remember {
+            Animatable(if (activeOverlay == LauncherOverlay.DRAWER) 1f else 0f)
+        }
+        var isDraggingDrawer by remember { mutableStateOf(false) }
+        var pendingReleaseVelocity by remember { mutableFloatStateOf(0f) }
+
+        LaunchedEffect(activeOverlay, transitionStyle) {
+            if (activeOverlay == LauncherOverlay.DRAWER) {
+                if (!isDraggingDrawer) {
+                    val releaseVelocity = pendingReleaseVelocity
+                    pendingReleaseVelocity = 0f
+                    if (transitionStyle == DrawerTransitionStyle.NONE && drawerProgress.value <= 0.001f) {
+                        drawerProgress.snapTo(1f)
+                    } else {
+                        val initialVelocity = (-releaseVelocity / travelPx).coerceIn(0f, 8f)
+                        drawerProgress.animateTo(
+                            targetValue = 1f,
+                            animationSpec = spring(stiffness = 620f, dampingRatio = 0.92f),
+                            initialVelocity = initialVelocity
+                        )
+                    }
+                }
+            } else if (!isDraggingDrawer && drawerProgress.value > 0f) {
+                if (transitionStyle == DrawerTransitionStyle.NONE) {
+                    drawerProgress.snapTo(0f)
+                } else {
+                    drawerProgress.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(durationMillis = 150)
+                    )
+                }
+            }
+        }
+
+        val p = drawerProgress.value.coerceIn(0f, 1f)
+        val otherOverlayActive = activeOverlay == LauncherOverlay.SETTINGS ||
+            activeOverlay == LauncherOverlay.HIDDEN_VAULT
+        val otherOverlayHomeAlpha by animateFloatAsState(
+            targetValue = if (otherOverlayActive) 0f else 1f,
             animationSpec = tween(durationMillis = if (transitionStyle == DrawerTransitionStyle.NONE) 0 else 140),
-            label = "homeAlpha"
+            label = "otherOverlayHomeAlpha"
         )
-        val homeScale by animateFloatAsState(
-            targetValue = if (isDrawerActive && transitionStyle == DrawerTransitionStyle.ZOOM) 0.94f else 1f,
-            animationSpec = tween(durationMillis = 150),
-            label = "homeScale"
-        )
-        val homeBlur by animateDpAsState(
-            targetValue = if (isDrawerActive && transitionStyle == DrawerTransitionStyle.BLUR) 16.dp else 0.dp,
-            animationSpec = tween(durationMillis = 150),
-            label = "homeBlur"
-        )
+        val drawerHomeAlpha = when (transitionStyle) {
+            DrawerTransitionStyle.BLUR -> 1f - 0.55f * p
+            else -> 1f - p
+        }
+        val homeAlpha = (otherOverlayHomeAlpha * drawerHomeAlpha).coerceIn(0f, 1f)
+        val homeScale = if (transitionStyle == DrawerTransitionStyle.ZOOM) 1f - 0.06f * p else 1f
+        val homeBlur = if (transitionStyle == DrawerTransitionStyle.BLUR) (16f * p).dp else 0.dp
         val homeModifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
@@ -457,7 +505,11 @@ class MainActivity : FragmentActivity() {
             }
             .alpha(homeAlpha)
 
-        Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .onSizeChanged { containerHeightPx = it.height.toFloat() }
+        ) {
             HomeScreen(
                 uiState = uiState,
                 appRepository = appRepository,
@@ -514,66 +566,128 @@ class MainActivity : FragmentActivity() {
                 onOpenWallpaper = appRepository::openWallpaperPicker,
                 onOpenDefaultLauncherSettings = appRepository::openDefaultLauncherSettings,
                 onHapticFeedback = triggerHaptic,
+                onDrawerDragStart = {
+                    isDraggingDrawer = true
+                    pendingReleaseVelocity = 0f
+                    editingWidgetId = null
+                    viewModel.prepareDrawerForDrag()
+                },
+                onDrawerDragProgress = { progress ->
+                    coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        drawerProgress.snapTo(progress)
+                    }
+                },
+                onDrawerDragEnd = { shouldOpen, velocityY ->
+                    isDraggingDrawer = false
+                    if (shouldOpen) {
+                        pendingReleaseVelocity = velocityY
+                    } else {
+                        val cancelVelocity = (-velocityY / travelPx).coerceIn(-8f, 0f)
+                        coroutineScope.launch {
+                            drawerProgress.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(stiffness = 600f, dampingRatio = 0.92f),
+                                initialVelocity = cancelVelocity
+                            )
+                        }
+                    }
+                },
                 modifier = homeModifier
             )
 
-            LauncherLayer(
-                visible = activeOverlay == LauncherOverlay.DRAWER,
-                transitionStyle = transitionStyle
-            ) {
-                AppDrawerSheet(
-                    uiState = uiState,
-                    appRepository = appRepository,
-                    onClose = ::closeOverlay,
-                    onSelectCategory = viewModel::selectCategory,
-                    onSelectCategoryId = viewModel::selectCategoryId,
-                    onSearchQueryChange = viewModel::updateSearchQuery,
-                    onClearSearchFocusRequest = viewModel::clearSearchFocusRequest,
-                    onLaunchApp = viewModel::launchApp,
-                    onLaunchShortcut = viewModel::launchShortcut,
-                    onAddAppToHome = viewModel::addAppToHome,
-                    onAddShortcutToHome = viewModel::addShortcutToHome,
-                    onMoveCategory = viewModel::moveAppToCategory,
-                    onMoveCategoryId = viewModel::moveAppToCategoryId,
-                    onRenameApp = viewModel::setAppCustomLabel,
-                    onEditAppIcon = viewModel::setAppCustomIcon,
-                    onPinToDock = viewModel::pinAppToDock,
-                    onRequestHideApp = { app -> pendingHideApp = app },
-                    onOpenAppInfo = appRepository::openAppInfo,
-                    onRequestUninstall = appRepository::requestUninstall,
-                    onCreateFolder = viewModel::createFolder,
-                    onCreateFolderInCategory = viewModel::createFolderInCategory,
-                    onRenameFolder = viewModel::renameFolder,
-                    onSetFolderColor = viewModel::setDrawerFolderColor,
-                    onDeleteFolder = viewModel::deleteFolder,
-                    onAddAppToFolder = viewModel::addAppToFolder,
-                    onRemoveAppFromFolder = viewModel::removeAppFromFolder,
-                    onReorderFolderApp = viewModel::reorderFolderApp,
-                    onSortFolderApps = viewModel::sortFolderApps,
-                    onEnableCustomOrder = viewModel::enableCustomOrderForCategory,
-                    onEnableCustomOrderById = viewModel::enableCustomOrderForCategoryId,
-                    onReorderCategoryEntry = viewModel::reorderCategoryEntry,
-                    onReorderCategoryEntryById = viewModel::reorderCategoryEntryById,
-                    onResetCategoryAutoSort = viewModel::resetCategoryToAutoSort,
-                    onResetCategoryAutoSortById = viewModel::resetCategoryToAutoSortById,
-                    onAddCustomCategory = viewModel::addCustomCategory,
-                    onRenameCategory = viewModel::renameCategory,
-                    onSetCategoryIcon = viewModel::setCategoryIcon,
-                    onHideCategory = { catId ->
-                        viewModel.updateSettings { current ->
-                            if (current.visibleDrawerCategories.size > 1) {
-                                current.copy(hiddenCategoryIds = current.hiddenCategoryIds + catId)
-                            } else {
-                                current
+            val showDrawerLayer = activeOverlay == LauncherOverlay.DRAWER || p > 0.001f
+            if (showDrawerLayer) {
+                val drawerAlpha = if (transitionStyle == DrawerTransitionStyle.NONE && !isDraggingDrawer) {
+                    p
+                } else {
+                    (p * 1.35f).coerceIn(0f, 1f)
+                }
+                val drawerTranslationY = when {
+                    transitionStyle == DrawerTransitionStyle.NONE && !isDraggingDrawer -> 0f
+                    transitionStyle == DrawerTransitionStyle.ZOOM -> (1f - p) * (travelPx * 0.45f)
+                    transitionStyle == DrawerTransitionStyle.BLUR -> (1f - p) * (travelPx * 0.5f)
+                    else -> (1f - p) * travelPx
+                }
+                val drawerScale = if (transitionStyle == DrawerTransitionStyle.ZOOM) {
+                    0.92f + 0.08f * p
+                } else {
+                    1f
+                }
+                val drawerContainerModifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(1f)
+                    .graphicsLayer {
+                        alpha = drawerAlpha
+                        translationY = drawerTranslationY
+                        scaleX = drawerScale
+                        scaleY = drawerScale
+                    }
+                    .let { mod ->
+                        if (activeOverlay == LauncherOverlay.DRAWER) {
+                            mod.pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) awaitPointerEvent()
+                                }
                             }
+                        } else {
+                            mod
                         }
-                    },
-                    onRemoveCustomCategory = viewModel::removeCustomCategory,
-                    onOpenHiddenVault = ::openVault,
-                    onOpenSettings = viewModel::openSettings,
-                    onHapticFeedback = triggerHaptic,
-                    modifier = Modifier.fillMaxSize()
-                )
+                    }
+                Box(modifier = drawerContainerModifier) {
+                    AppDrawerSheet(
+                        uiState = uiState,
+                        appRepository = appRepository,
+                        onClose = ::closeOverlay,
+                        onSelectCategory = viewModel::selectCategory,
+                        onSelectCategoryId = viewModel::selectCategoryId,
+                        onSearchQueryChange = viewModel::updateSearchQuery,
+                        onClearSearchFocusRequest = viewModel::clearSearchFocusRequest,
+                        onLaunchApp = viewModel::launchApp,
+                        onLaunchShortcut = viewModel::launchShortcut,
+                        onAddAppToHome = viewModel::addAppToHome,
+                        onAddShortcutToHome = viewModel::addShortcutToHome,
+                        onMoveCategory = viewModel::moveAppToCategory,
+                        onMoveCategoryId = viewModel::moveAppToCategoryId,
+                        onRenameApp = viewModel::setAppCustomLabel,
+                        onEditAppIcon = viewModel::setAppCustomIcon,
+                        onPinToDock = viewModel::pinAppToDock,
+                        onRequestHideApp = { app -> pendingHideApp = app },
+                        onOpenAppInfo = appRepository::openAppInfo,
+                        onRequestUninstall = appRepository::requestUninstall,
+                        onCreateFolder = viewModel::createFolder,
+                        onCreateFolderInCategory = viewModel::createFolderInCategory,
+                        onRenameFolder = viewModel::renameFolder,
+                        onSetFolderColor = viewModel::setDrawerFolderColor,
+                        onDeleteFolder = viewModel::deleteFolder,
+                        onAddAppToFolder = viewModel::addAppToFolder,
+                        onRemoveAppFromFolder = viewModel::removeAppFromFolder,
+                        onReorderFolderApp = viewModel::reorderFolderApp,
+                        onSortFolderApps = viewModel::sortFolderApps,
+                        onEnableCustomOrder = viewModel::enableCustomOrderForCategory,
+                        onEnableCustomOrderById = viewModel::enableCustomOrderForCategoryId,
+                        onReorderCategoryEntry = viewModel::reorderCategoryEntry,
+                        onReorderCategoryEntryById = viewModel::reorderCategoryEntryById,
+                        onResetCategoryAutoSort = viewModel::resetCategoryToAutoSort,
+                        onResetCategoryAutoSortById = viewModel::resetCategoryToAutoSortById,
+                        onAddCustomCategory = viewModel::addCustomCategory,
+                        onRenameCategory = viewModel::renameCategory,
+                        onSetCategoryIcon = viewModel::setCategoryIcon,
+                        onHideCategory = { catId ->
+                            viewModel.updateSettings { current ->
+                                if (current.visibleDrawerCategories.size > 1) {
+                                    current.copy(hiddenCategoryIds = current.hiddenCategoryIds + catId)
+                                } else {
+                                    current
+                                }
+                            }
+                        },
+                        onRemoveCustomCategory = viewModel::removeCustomCategory,
+                        onOpenHiddenVault = ::openVault,
+                        onOpenSettings = viewModel::openSettings,
+                        onHapticFeedback = triggerHaptic,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
 
             LauncherLayer(activeOverlay == LauncherOverlay.HIDDEN_VAULT) {

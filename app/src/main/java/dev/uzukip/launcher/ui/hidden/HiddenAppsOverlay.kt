@@ -19,7 +19,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -70,6 +72,7 @@ import dev.uzukip.launcher.model.LauncherSettings
 import dev.uzukip.launcher.platform.NotificationBadgeStore
 import dev.uzukip.launcher.ui.LauncherUiState
 import dev.uzukip.launcher.ui.components.AppActionDialog
+import dev.uzukip.launcher.ui.components.verticalScrollEdgeShadows
 import dev.uzukip.launcher.ui.icons.AdaptiveAppIcon
 
 @Composable
@@ -449,11 +452,16 @@ private fun UnlockedVault(
             val labelFontSize = settings.drawerLabelSizeSp.coerceIn(10, 16).sp
             val labelLines = if (settings.drawerTwoLineLabels) 2 else 1
 
+            val hiddenGridState = rememberLazyGridState()
             CompositionLocalProvider(LocalLayoutDirection provides gridDirection) {
                 LazyVerticalGrid(
+                    state = hiddenGridState,
                     columns = GridCells.Fixed(settings.drawerColumns.coerceIn(4, 6)),
                     reverseLayout = bottomRightFlow,
-                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScrollEdgeShadows(hiddenGridState, reverseLayout = bottomRightFlow),
                     contentPadding = PaddingValues(vertical = 4.dp),
                     verticalArrangement = if (bottomRightFlow || settings.stackFromBottom) {
                         Arrangement.spacedBy(10.dp, Alignment.Bottom)
@@ -561,8 +569,12 @@ private fun UnlockedVault(
                         shape = RoundedCornerShape(28.dp),
                         color = colors.surfaceContainerLow
                     ) {
+                        val pickerListState = rememberLazyListState()
                         LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
+                            state = pickerListState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScrollEdgeShadows(pickerListState),
                             contentPadding = PaddingValues(vertical = 6.dp)
                         ) {
                             items(visibleApps, key = { it.componentKey }) { app ->

@@ -21,8 +21,10 @@ object CrashLogStore {
     private const val LOGS_DIR = "logs"
     private const val CRASHES_DIR = "crashes"
     private const val EVENTS_FILE = "events.log"
-    private const val MAX_CRASH_FILES = 20
-    private const val MAX_EVENT_LINES = 250
+    private const val PREFS_NAME = "petal_diagnostics_prefs"
+    private const val KEY_LOGGING_ENABLED = "logging_enabled"
+    internal const val MAX_CRASH_FILES = 20
+    internal const val MAX_EVENT_LINES = 250
 
     private val lock = Any()
     private val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
@@ -31,8 +33,28 @@ object CrashLogStore {
     @Volatile
     private var appContext: Context? = null
 
+    @Volatile
+    var isEnabled: Boolean = true
+        private set
+
     fun init(context: Context) {
-        appContext = context.applicationContext
+        val appCtx = context.applicationContext
+        appContext = appCtx
+        isEnabled = runCatching {
+            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_LOGGING_ENABLED, true)
+        }.getOrDefault(true)
+    }
+
+    fun setEnabled(context: Context, enabled: Boolean) {
+        isEnabled = enabled
+        runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_LOGGING_ENABLED, enabled)
+                .apply()
+        }
     }
 
     private fun logsRoot(context: Context): File =
@@ -45,6 +67,7 @@ object CrashLogStore {
         File(logsRoot(context), EVENTS_FILE)
 
     fun log(tag: String, message: String, throwable: Throwable? = null) {
+        if (!isEnabled) return
         val ctx = appContext ?: return
         val timestamp = synchronized(lock) { timeFormat.format(Date()) }
         val line = buildString {
@@ -70,7 +93,8 @@ object CrashLogStore {
         }
     }
 
-    fun recordCrash(context: Context, thread: Thread, throwable: Throwable): CrashReport {
+    fun recordCrash(context: Context, thread: Thread, throwable: Throwable): CrashReport? {
+        if (!isEnabled) return null
         val now = System.currentTimeMillis()
         val formattedTime = synchronized(lock) { timeFormat.format(Date(now)) }
         val fileStamp = synchronized(lock) { fileTimeFormat.format(Date(now)) }

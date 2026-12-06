@@ -25,7 +25,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.shape.CircleShape
@@ -77,6 +79,7 @@ import dev.uzukip.launcher.model.DrawerFolder
 import dev.uzukip.launcher.model.FolderDialogStyle
 import dev.uzukip.launcher.model.LauncherSettings
 import dev.uzukip.launcher.platform.NotificationBadgeStore
+import dev.uzukip.launcher.ui.components.verticalScrollEdgeShadows
 import dev.uzukip.launcher.ui.icons.AdaptiveAppIcon
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -259,11 +262,14 @@ fun FolderOpenDialog(
                     }
                 }
             } else {
+                val folderGridState = rememberLazyGridState()
                 LazyVerticalGrid(
+                    state = folderGridState,
                     columns = GridCells.Fixed(if (isImmersive) settings.drawerColumns.coerceIn(4, 6) else 4),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = if (isImmersive) 540.dp else 360.dp),
+                        .heightIn(max = if (isImmersive) 540.dp else 360.dp)
+                        .verticalScrollEdgeShadows(folderGridState),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -629,10 +635,13 @@ fun AddAppsToFolderDialog(
                     color = scheme.outlineVariant.copy(alpha = 0.4f),
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
+                val addAppsListState = rememberLazyListState()
                 LazyColumn(
+                    state = addAppsListState,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 380.dp),
+                        .heightIn(max = 380.dp)
+                        .verticalScrollEdgeShadows(addAppsListState),
                     contentPadding = PaddingValues(vertical = 6.dp)
                 ) {
                     items(candidateApps, key = { it.componentKey }) { app ->

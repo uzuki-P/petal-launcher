@@ -9,9 +9,13 @@ import dev.uzukip.launcher.model.AppCategory
 import dev.uzukip.launcher.model.CustomIconOverride
 import dev.uzukip.launcher.model.DockPage
 import dev.uzukip.launcher.model.DrawerFolder
+import dev.uzukip.launcher.model.GestureAction
 import dev.uzukip.launcher.model.HomeFolderItem
 import dev.uzukip.launcher.model.LauncherSettings
+import dev.uzukip.launcher.model.SettingsRoute
 import dev.uzukip.launcher.model.VibrationStrength
+import dev.uzukip.launcher.ui.drawer.DrawerDragMath
+import dev.uzukip.launcher.ui.settings.SettingsSearch
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipInputStream
@@ -259,5 +263,73 @@ class LauncherCoreUnitTest {
             listOf("com.zeta", "com.mid", "com.alpha", "com.missing"),
             sortedDesc.packageNames
         )
+    }
+
+    @Test
+    fun drawerDragMathTracksProgressAndReleaseThresholds() {
+        assertTrue(DrawerDragMath.isDrawerGestureAction(GestureAction.OPEN_DRAWER))
+        assertTrue(DrawerDragMath.isDrawerGestureAction(GestureAction.OPEN_SEARCH))
+        assertFalse(DrawerDragMath.isDrawerGestureAction(GestureAction.EXPAND_NOTIFICATIONS))
+        assertFalse(DrawerDragMath.isDrawerGestureAction(GestureAction.NONE))
+
+        val travel = DrawerDragMath.computeTravelPx(
+            containerHeightPx = 1000f,
+            minTravelPx = 220f,
+            maxTravelPx = 360f
+        )
+        assertEquals(360f, travel, 0.01f)
+        assertEquals(0f, DrawerDragMath.dragDistanceToProgress(-20f, travel), 0.001f)
+        assertEquals(0.5f, DrawerDragMath.dragDistanceToProgress(180f, travel), 0.001f)
+        assertEquals(1f, DrawerDragMath.dragDistanceToProgress(600f, travel), 0.001f)
+
+        // Upward fling commits even at small progress
+        assertTrue(
+            DrawerDragMath.shouldOpenDrawerOnRelease(
+                progress = 0.08f,
+                velocityYPxPerSec = -900f,
+                flingVelocityThresholdPxPerSec = 500f
+            )
+        )
+        // Slow release past threshold commits
+        assertTrue(
+            DrawerDragMath.shouldOpenDrawerOnRelease(
+                progress = 0.30f,
+                velocityYPxPerSec = 0f,
+                flingVelocityThresholdPxPerSec = 500f
+            )
+        )
+        // Downward fling cancels even past threshold
+        assertFalse(
+            DrawerDragMath.shouldOpenDrawerOnRelease(
+                progress = 0.45f,
+                velocityYPxPerSec = 900f,
+                flingVelocityThresholdPxPerSec = 500f
+            )
+        )
+        // Small drag without fling cancels
+        assertFalse(
+            DrawerDragMath.shouldOpenDrawerOnRelease(
+                progress = 0.12f,
+                velocityYPxPerSec = -50f,
+                flingVelocityThresholdPxPerSec = 500f
+            )
+        )
+    }
+
+    @Test
+    fun settingsSearchMatchesTitlesKeywordsAndMultiWordQueries() {
+        assertTrue(SettingsSearch.search("   ").isEmpty())
+
+        val logResults = SettingsSearch.search("diagnostic logging")
+        assertTrue(logResults.isNotEmpty())
+        assertEquals(SettingsRoute.TROUBLESHOOTING, logResults.first().route)
+
+        val dockResults = SettingsSearch.search("dock opacity")
+        assertTrue(dockResults.any { it.route == SettingsRoute.HOME_SCREEN })
+
+        val backupResults = SettingsSearch.search("slbk")
+        assertTrue(backupResults.any { it.route == SettingsRoute.BACKUP })
+
+        assertTrue(LauncherSettings().diagnosticLoggingEnabled)
     }
 }

@@ -63,6 +63,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -86,6 +87,7 @@ import dev.uzukip.launcher.platform.NotificationBadgeStore
 import dev.uzukip.launcher.ui.LauncherUiState
 import dev.uzukip.launcher.ui.components.AppActionDialog
 import dev.uzukip.launcher.ui.drawer.AddAppsToFolderDialog
+import dev.uzukip.launcher.ui.drawer.DrawerDragMath
 import dev.uzukip.launcher.ui.drawer.FolderActionsDialog
 import dev.uzukip.launcher.ui.drawer.FolderColorPickerDialog
 import dev.uzukip.launcher.ui.drawer.FolderNameDialog
@@ -143,6 +145,9 @@ fun HomeScreen(
     onOpenWallpaper: () -> Unit,
     onOpenDefaultLauncherSettings: () -> Unit,
     onHapticFeedback: () -> Unit,
+    onDrawerDragStart: () -> Unit = {},
+    onDrawerDragProgress: (Float) -> Unit = {},
+    onDrawerDragEnd: (shouldOpen: Boolean, velocityYPxPerSec: Float) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val pagerState = rememberPagerState { 2 }
@@ -186,6 +191,10 @@ fun HomeScreen(
         onGesture(uiState.settings.doubleTapAction, uiState.settings.doubleTapAppPackage)
     }
     val hapticFeedback by rememberUpdatedState(onHapticFeedback)
+    val currentSwipeUpAction by rememberUpdatedState(uiState.settings.swipeUpAction)
+    val currentOnDrawerDragStart by rememberUpdatedState(onDrawerDragStart)
+    val currentOnDrawerDragProgress by rememberUpdatedState(onDrawerDragProgress)
+    val currentOnDrawerDragEnd by rememberUpdatedState(onDrawerDragEnd)
     val currentEditingWidgetId by rememberUpdatedState(editingWidgetId)
     val currentMovingShortcutId by rememberUpdatedState(movingShortcutId)
     val currentMovingFolderId by rememberUpdatedState(movingFolderId)
@@ -223,19 +232,73 @@ fun HomeScreen(
             }
             .pointerInput(Unit) {
                 val threshold = 60.dp.toPx()
+                val axisLockSlop = 12.dp.toPx()
+                val minTravelPx = DrawerDragMath.MIN_TRAVEL_DP.dp.toPx()
+                val maxTravelPx = DrawerDragMath.MAX_TRAVEL_DP.dp.toPx()
+                val flingVelocityThreshold = DrawerDragMath.FLING_VELOCITY_THRESHOLD_DP_PER_SEC.dp.toPx()
+                val velocityTracker = VelocityTracker()
                 var totalX = 0f
                 var totalY = 0f
+                var drawerDragActive = false
+                var nonDrawerAxisLocked = false
+                var drawerProgress = 0f
                 detectDragGestures(
                     onDragStart = {
                         totalX = 0f
                         totalY = 0f
+                        drawerDragActive = false
+                        nonDrawerAxisLocked = false
+                        drawerProgress = 0f
+                        velocityTracker.resetTracking()
                     },
-                    onDrag = { _, dragAmount ->
+                    onDrag = { change, dragAmount ->
                         totalX += dragAmount.x
                         totalY += dragAmount.y
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+
+                        val canEditOrMove = currentEditingWidgetId != null ||
+                            currentMovingShortcutId != null ||
+                            currentMovingFolderId != null
+
+                        if (!drawerDragActive && !nonDrawerAxisLocked && !canEditOrMove) {
+                            if (DrawerDragMath.isDrawerGestureAction(currentSwipeUpAction) &&
+                                totalY < 0f &&
+                                abs(totalY) >= abs(totalX)
+                            ) {
+                                drawerDragActive = true
+                                currentOnDrawerDragStart()
+                            } else if (abs(totalX) > axisLockSlop || totalY > axisLockSlop) {
+                                nonDrawerAxisLocked = true
+                            }
+                        }
+
+                        if (drawerDragActive) {
+                            change.consume()
+                            val travelPx = DrawerDragMath.computeTravelPx(
+                                containerHeightPx = size.height.toFloat(),
+                                minTravelPx = minTravelPx,
+                                maxTravelPx = maxTravelPx
+                            )
+                            drawerProgress = DrawerDragMath.dragDistanceToProgress(
+                                upwardDragPx = -totalY,
+                                travelPx = travelPx
+                            )
+                            currentOnDrawerDragProgress(drawerProgress)
+                        }
                     },
                     onDragEnd = {
-                        if (currentEditingWidgetId == null && currentMovingShortcutId == null && currentMovingFolderId == null) {
+                        if (drawerDragActive) {
+                            val velocityY = velocityTracker.calculateVelocity().y
+                            val shouldOpen = DrawerDragMath.shouldOpenDrawerOnRelease(
+                                progress = drawerProgress,
+                                velocityYPxPerSec = velocityY,
+                                flingVelocityThresholdPxPerSec = flingVelocityThreshold
+                            )
+                            currentOnDrawerDragEnd(shouldOpen, velocityY)
+                            if (shouldOpen) {
+                                swipeUp()
+                            }
+                        } else if (currentEditingWidgetId == null && currentMovingShortcutId == null && currentMovingFolderId == null) {
                             if (abs(totalY) >= abs(totalX)) {
                                 when {
                                     totalY <= -threshold -> swipeUp()
@@ -248,6 +311,17 @@ fun HomeScreen(
                                 }
                             }
                         }
+                        drawerDragActive = false
+                        nonDrawerAxisLocked = false
+                        drawerProgress = 0f
+                    },
+                    onDragCancel = {
+                        if (drawerDragActive) {
+                            currentOnDrawerDragEnd(false, 0f)
+                        }
+                        drawerDragActive = false
+                        nonDrawerAxisLocked = false
+                        drawerProgress = 0f
                     }
                 )
             }
