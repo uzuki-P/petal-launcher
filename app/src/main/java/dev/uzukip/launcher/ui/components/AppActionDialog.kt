@@ -197,6 +197,18 @@ fun AppActionDialog(
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
+                            IconButton(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenAppInfo()
+                                }
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Info,
+                                    contentDescription = "App info",
+                                    tint = scheme.onSurfaceVariant
+                                )
+                            }
                             if (!app.isSystemApp) {
                                 IconButton(
                                     onClick = {
@@ -424,25 +436,23 @@ fun AppActionDialog(
                             }
                         }
 
-                        // Organize group: Category, Folder, Move
-                        val hasOrganize = !isHidden && (
+                        // Unified Organize & Placement list (Category, Folder, Move, Home, Dock)
+                        val hasActionsList = !isHidden && (
                             onMoveCategory != null ||
                                 onMoveCategoryId != null ||
                                 onRemoveFromFolder != null ||
                                 onAddToFolder != null ||
-                                onMoveIcon != null
+                                onMoveIcon != null ||
+                                onAddAppToHome != null ||
+                                onRemoveFromHome != null ||
+                                (dockSlot != null && (onReplaceDockSlot != null || onRemoveFromDock != null))
                             )
-                        if (hasOrganize) {
+                        if (hasActionsList) {
                             HorizontalDivider(
                                 color = scheme.outlineVariant.copy(alpha = 0.3f),
                                 modifier = Modifier.padding(horizontal = 16.dp)
                             )
-                            Text(
-                                text = "Organize",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = scheme.primary,
-                                modifier = Modifier.padding(start = 18.dp, top = 8.dp, bottom = 2.dp)
-                            )
+                            Spacer(Modifier.height(4.dp))
                             if (onMoveCategory != null || onMoveCategoryId != null) {
                                 AppPopupMenuRow(
                                     icon = Icons.AutoMirrored.Outlined.DriveFileMove,
@@ -497,25 +507,6 @@ fun AppActionDialog(
                                     }
                                 )
                             }
-                        }
-
-                        // Home & Dock group
-                        val hasPlacement = !isHidden && (
-                            onAddAppToHome != null ||
-                                onRemoveFromHome != null ||
-                                (dockSlot != null && (onReplaceDockSlot != null || onRemoveFromDock != null))
-                            )
-                        if (hasPlacement) {
-                            HorizontalDivider(
-                                color = scheme.outlineVariant.copy(alpha = 0.3f),
-                                modifier = Modifier.padding(horizontal = 16.dp)
-                            )
-                            Text(
-                                text = "Home",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = scheme.primary,
-                                modifier = Modifier.padding(start = 18.dp, top = 8.dp, bottom = 2.dp)
-                            )
                             if (onAddAppToHome != null) {
                                 AppPopupMenuRow(
                                     icon = Icons.Outlined.AddToHomeScreen,
@@ -581,19 +572,6 @@ fun AppActionDialog(
                                 }
                             }
                         }
-
-                        HorizontalDivider(
-                            color = scheme.outlineVariant.copy(alpha = 0.3f),
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
-                        AppPopupMenuRow(
-                            icon = Icons.Outlined.Info,
-                            label = "App info",
-                            onClick = {
-                                onDismiss()
-                                onOpenAppInfo()
-                            }
-                        )
                     }
                 } else {
                     Column(
