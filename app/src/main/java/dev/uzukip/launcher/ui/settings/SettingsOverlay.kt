@@ -109,6 +109,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Color
@@ -159,6 +162,7 @@ import dev.uzukip.launcher.ui.LauncherUiState
 import dev.uzukip.launcher.ui.components.SmartPickerActionRow
 import dev.uzukip.launcher.ui.components.SmartPickerDialog
 import dev.uzukip.launcher.ui.components.SmartPickerSectionHeader
+import dev.uzukip.launcher.ui.components.SmartPickerSectionPill
 import dev.uzukip.launcher.ui.components.verticalScrollEdgeShadows
 import dev.uzukip.launcher.ui.hidden.VaultKeyField
 import dev.uzukip.launcher.ui.hidden.vaultKeyValidation
@@ -1005,15 +1009,39 @@ private fun IconAppearanceControls(
 ) {
     val appearance = uiState.settings.iconAppearance
     val previewApps = uiState.allApps.take(4)
+    val isDarkPreview = uiState.settings.isDark(isSystemInDarkTheme())
     if (previewApps.isNotEmpty()) {
+        val checkerA = if (isDarkPreview) Color.White.copy(alpha = 0.035f) else Color.Black.copy(alpha = 0.03f)
+        val checkerB = if (isDarkPreview) Color.White.copy(alpha = 0.085f) else Color.Black.copy(alpha = 0.07f)
         SettingsCard("Live Icon Preview", color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth().testTag("live-icon-preview"),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .drawBehind {
+                        val cellPx = 12.dp.toPx()
+                        val cols = (size.width / cellPx).toInt() + 1
+                        val rows = (size.height / cellPx).toInt() + 1
+                        for (r in 0 until rows) {
+                            for (c in 0 until cols) {
+                                drawRect(
+                                    color = if ((r + c) % 2 == 0) checkerA else checkerB,
+                                    topLeft = Offset(c * cellPx, r * cellPx),
+                                    size = Size(cellPx, cellPx)
+                                )
+                            }
+                        }
+                    }
+                    .padding(horizontal = 8.dp, vertical = 14.dp)
             ) {
-                previewApps.forEach { app ->
-                    AdaptiveAppIcon(app, appRepository, appearance, size = 56.dp)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().testTag("live-icon-preview"),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    previewApps.forEach { app ->
+                        AdaptiveAppIcon(app, appRepository, appearance, size = 56.dp)
+                    }
                 }
             }
         }
@@ -1334,7 +1362,6 @@ private fun SmartGesturePickerDialog(
     onSelectApp: (AppInfo) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    var tabIndex by remember { mutableIntStateOf(if (currentAction == GestureAction.OPEN_APP) 1 else 0) }
     var query by remember { mutableStateOf("") }
     val q = query.trim().lowercase()
 
@@ -1355,44 +1382,50 @@ private fun SmartGesturePickerDialog(
         }
     }
 
+    val actionsItemCount =
+        (if (systemActions.isNotEmpty()) 1 + systemActions.size else 0) +
+            (if (navActions.isNotEmpty()) 1 + navActions.size else 0)
+
+    val pills = buildList {
+        if (actionsItemCount > 0) add(SmartPickerSectionPill("Actions", 0))
+        if (filteredApps.isNotEmpty()) add(SmartPickerSectionPill("Apps", actionsItemCount))
+    }
+
     SmartPickerDialog(
         title = title,
         query = query,
         onQueryChange = { query = it },
         onDismiss = onDismiss,
-        tabs = listOf("Actions", "Apps"),
-        selectedTab = tabIndex,
-        onSelectTab = { tabIndex = it }
+        sectionPills = pills
     ) {
-        if (tabIndex == 0) {
-            if (systemActions.isNotEmpty()) {
-                item { SmartPickerSectionHeader("System") }
-                systemActions.forEach { (action, label, icon) ->
-                    item(key = "sys_${action.name}") {
-                        SmartPickerActionRow(
-                            icon = icon,
-                            label = label,
-                            selected = currentAction == action,
-                            onClick = { onSelectAction(action) }
-                        )
-                    }
+        if (systemActions.isNotEmpty()) {
+            item(key = "hdr_system") { SmartPickerSectionHeader("System") }
+            systemActions.forEach { (action, label, icon) ->
+                item(key = "sys_${action.name}") {
+                    SmartPickerActionRow(
+                        icon = icon,
+                        label = label,
+                        selected = currentAction == action,
+                        onClick = { onSelectAction(action) }
+                    )
                 }
             }
-            if (navActions.isNotEmpty()) {
-                item { SmartPickerSectionHeader("Navigation") }
-                navActions.forEach { (action, label, icon) ->
-                    item(key = "nav_${action.name}") {
-                        SmartPickerActionRow(
-                            icon = icon,
-                            label = label,
-                            selected = currentAction == action,
-                            onClick = { onSelectAction(action) }
-                        )
-                    }
+        }
+        if (navActions.isNotEmpty()) {
+            item(key = "hdr_nav") { SmartPickerSectionHeader("Navigation") }
+            navActions.forEach { (action, label, icon) ->
+                item(key = "nav_${action.name}") {
+                    SmartPickerActionRow(
+                        icon = icon,
+                        label = label,
+                        selected = currentAction == action,
+                        onClick = { onSelectAction(action) }
+                    )
                 }
             }
-        } else {
-            item { SmartPickerSectionHeader("Apps") }
+        }
+        if (filteredApps.isNotEmpty()) {
+            item(key = "hdr_apps") { SmartPickerSectionHeader("Apps") }
             items(filteredApps, key = { it.componentKey }) { app ->
                 val isSelected = currentAction == GestureAction.OPEN_APP && app.packageName == selectedPackage
                 Row(
@@ -1422,6 +1455,16 @@ private fun SmartGesturePickerDialog(
                         Icon(Icons.Rounded.Check, contentDescription = null, tint = scheme.primary)
                     }
                 }
+            }
+        }
+        if (actionsItemCount == 0 && filteredApps.isEmpty()) {
+            item(key = "empty_gesture") {
+                Text(
+                    text = "No matching actions or apps.",
+                    color = scheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
+                )
             }
         }
     }

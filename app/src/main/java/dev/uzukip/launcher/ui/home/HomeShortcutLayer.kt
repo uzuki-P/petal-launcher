@@ -91,6 +91,7 @@ import dev.uzukip.launcher.model.LauncherSettings
 import dev.uzukip.launcher.platform.NotificationBadgeStore
 import dev.uzukip.launcher.ui.components.SmartPickerDialog
 import dev.uzukip.launcher.ui.components.SmartPickerSectionHeader
+import dev.uzukip.launcher.ui.components.SmartPickerSectionPill
 import dev.uzukip.launcher.ui.components.verticalScrollEdgeShadows
 import dev.uzukip.launcher.ui.icons.AdaptiveAppIcon
 import dev.uzukip.launcher.ui.theme.GlassColors
@@ -499,7 +500,6 @@ fun HomeShortcutPickerSheet(
     onPickShortcut: (AppShortcutItem) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    var tabIndex by remember { mutableIntStateOf(0) } // 0 = Apps, 1 = App Shortcuts
     var query by remember { mutableStateOf("") }
 
     val allShortcuts by produceState<List<Pair<AppInfo, AppShortcutItem>>>(
@@ -522,100 +522,85 @@ fun HomeShortcutPickerSheet(
         }
     }
 
+    val appsSectionCount = if (filteredApps.isNotEmpty()) 1 + filteredApps.size else 0
+    val pills = buildList {
+        if (filteredApps.isNotEmpty()) add(SmartPickerSectionPill("Apps", 0))
+        if (filteredShortcuts.isNotEmpty()) add(SmartPickerSectionPill("Shortcuts", appsSectionCount))
+    }
+
     SmartPickerDialog(
         title = "Add Shortcut",
         query = query,
         onQueryChange = { query = it },
         onDismiss = onDismiss,
-        tabs = listOf("Apps", "Shortcuts"),
-        selectedTab = tabIndex,
-        onSelectTab = { tabIndex = it },
-        searchPlaceholder = if (tabIndex == 0) "Search apps" else "Search shortcuts"
+        sectionPills = pills,
+        searchPlaceholder = "Search apps or shortcuts"
     ) {
-        if (tabIndex == 0) {
-            if (filteredApps.isEmpty()) {
-                item {
-                    Text(
-                        text = "No matching apps.",
-                        color = scheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
-                    )
-                }
-            } else {
-                item { SmartPickerSectionHeader("Apps") }
-                items(filteredApps, key = { it.componentKey }) { app ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(role = Role.Button) {
-                                onDismiss()
-                                onPickApp(app)
-                            }
-                            .padding(horizontal = 20.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        AdaptiveAppIcon(
-                            app = app,
-                            appRepository = appRepository,
-                            appearance = settings.iconAppearance,
-                            size = 40.dp,
-                            modifier = Modifier.clearAndSetSemantics {}
-                        )
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = app.label,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = scheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = app.category.label,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant
-                            )
+        if (filteredApps.isNotEmpty()) {
+            item(key = "hdr_apps") { SmartPickerSectionHeader("Apps") }
+            items(filteredApps, key = { it.componentKey }) { app ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button) {
+                            onDismiss()
+                            onPickApp(app)
                         }
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    AdaptiveAppIcon(
+                        app = app,
+                        appRepository = appRepository,
+                        appearance = settings.iconAppearance,
+                        size = 40.dp,
+                        modifier = Modifier.clearAndSetSemantics {}
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = app.label,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = app.category.label,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant
+                        )
                     }
                 }
             }
-        } else {
-            if (filteredShortcuts.isEmpty()) {
-                item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(120.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "No app shortcuts available. Set Petal Launcher as default launcher to access app shortcuts.",
-                            color = scheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyMedium,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 20.dp)
-                        )
-                    }
+        }
+        if (filteredShortcuts.isNotEmpty()) {
+            item(key = "hdr_shortcuts") { SmartPickerSectionHeader("Shortcuts") }
+            items(
+                items = filteredShortcuts,
+                key = { "${it.second.packageName}/${it.second.id}" }
+            ) { (app, shortcut) ->
+                Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp)) {
+                    ShortcutPickerRow(
+                        app = app,
+                        shortcut = shortcut,
+                        appRepository = appRepository,
+                        onClick = {
+                            onDismiss()
+                            onPickShortcut(shortcut)
+                        }
+                    )
                 }
-            } else {
-                item { SmartPickerSectionHeader("Shortcuts") }
-                items(
-                    items = filteredShortcuts,
-                    key = { "${it.second.packageName}/${it.second.id}" }
-                ) { (app, shortcut) ->
-                    Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp)) {
-                        ShortcutPickerRow(
-                            app = app,
-                            shortcut = shortcut,
-                            appRepository = appRepository,
-                            onClick = {
-                                onDismiss()
-                                onPickShortcut(shortcut)
-                            }
-                        )
-                    }
-                }
+            }
+        }
+        if (filteredApps.isEmpty() && filteredShortcuts.isEmpty()) {
+            item(key = "empty_shortcuts") {
+                Text(
+                    text = "No matching apps or shortcuts.",
+                    color = scheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
+                )
             }
         }
     }
