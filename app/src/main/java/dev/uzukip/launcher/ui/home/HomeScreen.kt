@@ -320,7 +320,9 @@ fun HomeScreen(
                                 totalX = totalX,
                                 totalY = totalY,
                                 thresholdPx = threshold,
-                                showSlopPx = guideShowSlop
+                                showSlopPx = guideShowSlop,
+                                pointerX = change.position.x,
+                                pointerY = change.position.y
                             )
                         } else {
                             gestureGuideState = GestureGuideState()

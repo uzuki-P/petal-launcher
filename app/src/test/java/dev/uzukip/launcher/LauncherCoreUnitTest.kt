@@ -19,6 +19,8 @@ import dev.uzukip.launcher.ui.components.computeScrollThumbMetrics
 import dev.uzukip.launcher.ui.drawer.DrawerDragMath
 import dev.uzukip.launcher.ui.drawer.computeFolderGridMaxHeightDp
 import dev.uzukip.launcher.ui.home.GestureDirection
+import dev.uzukip.launcher.ui.home.GestureGuidePlacement
+import dev.uzukip.launcher.ui.home.computeGestureGuidePosition
 import dev.uzukip.launcher.ui.home.computeGestureGuideState
 import dev.uzukip.launcher.ui.settings.SettingsSearch
 import java.io.ByteArrayInputStream
@@ -443,8 +445,95 @@ class LauncherCoreUnitTest {
         assertEquals(GestureDirection.DOWN, downArmed.activeDirection)
         assertTrue(downArmed.isArmed)
 
-        val upPartial = computeGestureGuideState(totalX = 5f, totalY = -40f, thresholdPx = 100f, showSlopPx = 10f)
+        val upPartial = computeGestureGuideState(
+            totalX = 5f,
+            totalY = -40f,
+            thresholdPx = 100f,
+            showSlopPx = 10f,
+            pointerX = 420f,
+            pointerY = 980f
+        )
         assertEquals(GestureDirection.UP, upPartial.activeDirection)
         assertFalse(upPartial.isArmed)
+        assertEquals(420f, upPartial.pointerX, 0.01f)
+        assertEquals(980f, upPartial.pointerY, 0.01f)
+    }
+
+    @Test
+    fun gestureGuidePositionStaysAboveFingerAndMovesToLeftSideNearTop() {
+        // Mid-screen finger: placed above the finger and follows finger movement.
+        val midA = computeGestureGuidePosition(
+            fingerX = 600f,
+            fingerY = 1200f,
+            containerWidthPx = 1080f,
+            containerHeightPx = 2400f,
+            clusterWidthPx = 300f,
+            clusterHeightPx = 300f,
+            safeTopPx = 100f,
+            safeBottomPx = 120f,
+            safeHorizontalPx = 30f,
+            aboveClearancePx = 120f,
+            sideClearancePx = 100f,
+            rightHanded = true
+        )
+        assertEquals(GestureGuidePlacement.ABOVE, midA.placement)
+        assertEquals(450f, midA.leftPx, 0.01f)
+        assertEquals(780f, midA.topPx, 0.01f)
+
+        val midB = computeGestureGuidePosition(
+            fingerX = 700f,
+            fingerY = 1100f,
+            containerWidthPx = 1080f,
+            containerHeightPx = 2400f,
+            clusterWidthPx = 300f,
+            clusterHeightPx = 300f,
+            safeTopPx = 100f,
+            safeBottomPx = 120f,
+            safeHorizontalPx = 30f,
+            aboveClearancePx = 120f,
+            sideClearancePx = 100f,
+            rightHanded = true
+        )
+        assertEquals(GestureGuidePlacement.ABOVE, midB.placement)
+        assertEquals(550f, midB.leftPx, 0.01f)
+        assertEquals(680f, midB.topPx, 0.01f)
+
+        // Finger close to top (right-handed): moves to the left side of the finger.
+        val nearTopRight = computeGestureGuidePosition(
+            fingerX = 760f,
+            fingerY = 260f,
+            containerWidthPx = 1080f,
+            containerHeightPx = 2400f,
+            clusterWidthPx = 300f,
+            clusterHeightPx = 300f,
+            safeTopPx = 100f,
+            safeBottomPx = 120f,
+            safeHorizontalPx = 30f,
+            aboveClearancePx = 120f,
+            sideClearancePx = 100f,
+            rightHanded = true
+        )
+        assertEquals(GestureGuidePlacement.LEFT_OF_FINGER, nearTopRight.placement)
+        assertEquals(360f, nearTopRight.leftPx, 0.01f)
+        assertEquals(110f, nearTopRight.topPx, 0.01f)
+
+        // Finger in top-left corner (no room above or left): falls back to the right side.
+        val nearTopLeft = computeGestureGuidePosition(
+            fingerX = 180f,
+            fingerY = 220f,
+            containerWidthPx = 1080f,
+            containerHeightPx = 2400f,
+            clusterWidthPx = 300f,
+            clusterHeightPx = 300f,
+            safeTopPx = 100f,
+            safeBottomPx = 120f,
+            safeHorizontalPx = 30f,
+            aboveClearancePx = 120f,
+            sideClearancePx = 100f,
+            rightHanded = true
+        )
+        assertEquals(GestureGuidePlacement.RIGHT_OF_FINGER, nearTopLeft.placement)
+        assertEquals(280f, nearTopLeft.leftPx, 0.01f)
+        assertEquals(100f, nearTopLeft.topPx, 0.01f)
     }
 }
