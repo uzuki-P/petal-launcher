@@ -50,3 +50,7 @@ just install-debug  # Build and install debug APK via ADB
 just stage-apk      # Build release APK and stage into _apk/
 just build-apk      # Build, stage, and share the release APK
 ```
+
+## License
+
+This project is licensed under the GNU General Public License v3.0 (GPL-3.0). See [LICENSE](LICENSE) for details.
