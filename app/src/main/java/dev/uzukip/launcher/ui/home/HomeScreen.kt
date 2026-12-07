@@ -194,6 +194,7 @@ fun HomeScreen(
     var actionHomeShortcut by remember { mutableStateOf<HomeShortcutItem?>(null) }
     var editedSlot by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var actionDockApp by remember { mutableStateOf<Triple<AppInfo, Int, Int>?>(null) }
+    var gestureGuideState by remember { mutableStateOf(GestureGuideState()) }
     val hiddenPackages = remember(uiState.hiddenApps) {
         uiState.hiddenApps.map { it.packageName }.toSet()
     }
@@ -260,6 +261,7 @@ fun HomeScreen(
             .pointerInput(Unit) {
                 val threshold = 60.dp.toPx()
                 val axisLockSlop = 12.dp.toPx()
+                val guideShowSlop = 8.dp.toPx()
                 val minTravelPx = DrawerDragMath.MIN_TRAVEL_DP.dp.toPx()
                 val maxTravelPx = DrawerDragMath.MAX_TRAVEL_DP.dp.toPx()
                 val flingVelocityThreshold = DrawerDragMath.FLING_VELOCITY_THRESHOLD_DP_PER_SEC.dp.toPx()
@@ -276,6 +278,7 @@ fun HomeScreen(
                         drawerDragActive = false
                         nonDrawerAxisLocked = false
                         drawerProgress = 0f
+                        gestureGuideState = GestureGuideState()
                         velocityTracker.resetTracking()
                     },
                     onDrag = { change, dragAmount ->
@@ -300,6 +303,7 @@ fun HomeScreen(
                         }
 
                         if (drawerDragActive) {
+                            gestureGuideState = GestureGuideState()
                             change.consume()
                             val travelPx = DrawerDragMath.computeTravelPx(
                                 containerHeightPx = size.height.toFloat(),
@@ -311,6 +315,15 @@ fun HomeScreen(
                                 travelPx = travelPx
                             )
                             currentOnDrawerDragProgress(drawerProgress)
+                        } else if (!canEditOrMove) {
+                            gestureGuideState = computeGestureGuideState(
+                                totalX = totalX,
+                                totalY = totalY,
+                                thresholdPx = threshold,
+                                showSlopPx = guideShowSlop
+                            )
+                        } else {
+                            gestureGuideState = GestureGuideState()
                         }
                     },
                     onDragEnd = {
@@ -341,6 +354,7 @@ fun HomeScreen(
                         drawerDragActive = false
                         nonDrawerAxisLocked = false
                         drawerProgress = 0f
+                        gestureGuideState = GestureGuideState()
                     },
                     onDragCancel = {
                         if (drawerDragActive) {
@@ -349,6 +363,7 @@ fun HomeScreen(
                         drawerDragActive = false
                         nonDrawerAxisLocked = false
                         drawerProgress = 0f
+                        gestureGuideState = GestureGuideState()
                     }
                 )
             }
@@ -532,6 +547,13 @@ fun HomeScreen(
                 }
             }
         }
+
+        HomeGestureGuideOverlay(
+            guideState = gestureGuideState,
+            uiState = uiState,
+            appRepository = appRepository,
+            hiddenPackages = hiddenPackages
+        )
     }
 
     if (showHomeMenu) {

@@ -18,6 +18,8 @@ import dev.uzukip.launcher.model.VibrationStrength
 import dev.uzukip.launcher.ui.components.computeScrollThumbMetrics
 import dev.uzukip.launcher.ui.drawer.DrawerDragMath
 import dev.uzukip.launcher.ui.drawer.computeFolderGridMaxHeightDp
+import dev.uzukip.launcher.ui.home.GestureDirection
+import dev.uzukip.launcher.ui.home.computeGestureGuideState
 import dev.uzukip.launcher.ui.settings.SettingsSearch
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -417,5 +419,32 @@ class LauncherCoreUnitTest {
         assertTrue(decoded.settings.drawerTwoLineLabels)
         assertEquals(listOf("com.secret.app"), decoded.hiddenPackages)
         assertEquals(AppCategory.COMMUNICATION.id, decoded.categoryOverrides["com.whatsapp"])
+    }
+
+    @Test
+    fun gestureGuideStateTracksDirectionAndArmedThreshold() {
+        val belowSlop = computeGestureGuideState(totalX = 3f, totalY = 2f, thresholdPx = 100f, showSlopPx = 10f)
+        assertFalse(belowSlop.visible)
+        assertFalse(belowSlop.isArmed)
+
+        val leftPartial = computeGestureGuideState(totalX = -50f, totalY = 10f, thresholdPx = 100f, showSlopPx = 10f)
+        assertTrue(leftPartial.visible)
+        assertEquals(GestureDirection.LEFT, leftPartial.activeDirection)
+        assertEquals(0.5f, leftPartial.progress, 0.01f)
+        assertFalse(leftPartial.isArmed)
+
+        val rightArmed = computeGestureGuideState(totalX = 120f, totalY = -15f, thresholdPx = 100f, showSlopPx = 10f)
+        assertTrue(rightArmed.visible)
+        assertEquals(GestureDirection.RIGHT, rightArmed.activeDirection)
+        assertEquals(1f, rightArmed.progress, 0.01f)
+        assertTrue(rightArmed.isArmed)
+
+        val downArmed = computeGestureGuideState(totalX = 12f, totalY = 100f, thresholdPx = 100f, showSlopPx = 10f)
+        assertEquals(GestureDirection.DOWN, downArmed.activeDirection)
+        assertTrue(downArmed.isArmed)
+
+        val upPartial = computeGestureGuideState(totalX = 5f, totalY = -40f, thresholdPx = 100f, showSlopPx = 10f)
+        assertEquals(GestureDirection.UP, upPartial.activeDirection)
+        assertFalse(upPartial.isArmed)
     }
 }
