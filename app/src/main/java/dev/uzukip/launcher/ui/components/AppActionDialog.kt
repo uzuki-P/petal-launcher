@@ -268,30 +268,104 @@ fun AppActionDialog(
                             }
                         }
 
-                        // Dedicated App Shortcuts section (show all directly, Android caps at 4)
+                        // Dedicated App Shortcuts section: top 2 collapsed, 4-row scrollable when expanded
                         if (shortcuts.isNotEmpty()) {
+                            var shortcutsExpanded by remember(app.packageName) { mutableStateOf(false) }
+                            val hasOverflowShortcuts = shortcuts.size > 2
                             HorizontalDivider(
                                 color = scheme.outlineVariant.copy(alpha = 0.4f),
                                 modifier = Modifier.padding(horizontal = 16.dp)
                             )
                             Spacer(Modifier.height(4.dp))
-                            shortcuts.forEach { shortcut ->
-                                ShortcutMenuRow(
-                                    shortcut = shortcut,
-                                    appRepository = appRepository,
-                                    onAddToHome = if (!isHidden && onAddShortcutToHome != null) {
-                                        {
+                            if (!shortcutsExpanded) {
+                                shortcuts.take(2).forEach { shortcut ->
+                                    ShortcutMenuRow(
+                                        shortcut = shortcut,
+                                        appRepository = appRepository,
+                                        onAddToHome = if (!isHidden && onAddShortcutToHome != null) {
+                                            {
+                                                onDismiss()
+                                                onAddShortcutToHome(shortcut)
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        onClick = {
                                             onDismiss()
-                                            onAddShortcutToHome(shortcut)
+                                            onLaunchShortcut(shortcut)
                                         }
-                                    } else {
-                                        null
-                                    },
-                                    onClick = {
-                                        onDismiss()
-                                        onLaunchShortcut(shortcut)
+                                    )
+                                }
+                                if (hasOverflowShortcuts) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(role = Role.Button) { shortcutsExpanded = true }
+                                            .padding(horizontal = 18.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "See more (${shortcuts.size - 2})",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = scheme.primary
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.ExpandMore,
+                                            contentDescription = null,
+                                            tint = scheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
-                                )
+                                }
+                            } else {
+                                val shortcutScrollState = rememberScrollState()
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 236.dp)
+                                        .verticalScrollEdgeShadows(shortcutScrollState)
+                                        .verticalScroll(shortcutScrollState)
+                                ) {
+                                    shortcuts.forEach { shortcut ->
+                                        ShortcutMenuRow(
+                                            shortcut = shortcut,
+                                            appRepository = appRepository,
+                                            onAddToHome = if (!isHidden && onAddShortcutToHome != null) {
+                                                {
+                                                    onDismiss()
+                                                    onAddShortcutToHome(shortcut)
+                                                }
+                                            } else {
+                                                null
+                                            },
+                                            onClick = {
+                                                onDismiss()
+                                                onLaunchShortcut(shortcut)
+                                            }
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(role = Role.Button) { shortcutsExpanded = false }
+                                        .padding(horizontal = 18.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "See less",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = scheme.primary
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.ExpandLess,
+                                        contentDescription = null,
+                                        tint = scheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                             Spacer(Modifier.height(4.dp))
                         }
