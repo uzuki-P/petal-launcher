@@ -61,6 +61,7 @@ import androidx.lifecycle.lifecycleScope
 import dev.uzukip.launcher.data.LauncherPreferencesRepository
 import dev.uzukip.launcher.diagnostics.CrashLogStore
 import dev.uzukip.launcher.model.AppInfo
+import dev.uzukip.launcher.model.GestureAction
 import dev.uzukip.launcher.model.HomeWidgetItem
 import dev.uzukip.launcher.model.LauncherOverlay
 import dev.uzukip.launcher.model.StatusBarIconStyle
@@ -533,7 +534,12 @@ class MainActivity : FragmentActivity() {
                 onRequestHideApp = { app -> pendingHideApp = app },
                 onOpenAppInfo = appRepository::openAppInfo,
                 onRequestUninstall = appRepository::requestUninstall,
-                onGesture = viewModel::handleGesture,
+                onGesture = { action, targetPackage ->
+                    if (action != GestureAction.NONE) {
+                        triggerHaptic()
+                    }
+                    viewModel.handleGesture(action, targetPackage)
+                },
                 onSetDockSlot = viewModel::setDockSlot,
                 onOpenWallpaper = appRepository::openWallpaperPicker,
                 onOpenDefaultLauncherSettings = appRepository::openDefaultLauncherSettings,
