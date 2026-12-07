@@ -8,7 +8,11 @@ A clean, modern Android home screen launcher inspired by Smart Launcher 6, built
 | :---: | :---: | :---: |
 | ![Home Screen](docs/screenshots/home-screen.jpg) | ![App Drawer](docs/screenshots/app-drawer.jpg) | ![App Actions](docs/screenshots/app-actions.jpg) |
 
-> *Mocked showcase previews illustrating the Home Screen (widgets, pinned shortcuts, and 2-page dock), bottom-aligned categorized App Drawer (with folders and live-tracking category pill), and unified long-press App Actions popup.*
+| Settings | Icon Appearance Studio | Home & Dock Customization |
+| :---: | :---: | :---: |
+| ![Settings](docs/screenshots/settings.jpg) | ![Icon Appearance Studio](docs/screenshots/icon-studio.jpg) | ![Home & Dock Customization](docs/screenshots/home-settings.jpg) |
+
+> *Framed screenshots captured from Petal Launcher running on Android 15, showing the Home Screen, bottom-aligned categorized App Drawer, long-press App Actions dialog, Material 3 Expressive Settings, live Icon Appearance Studio, and Home & Dock Customization.*
 
 ## Features
 
