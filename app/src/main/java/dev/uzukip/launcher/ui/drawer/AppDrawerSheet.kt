@@ -1699,7 +1699,11 @@ private fun CategorySideRail(
                 glassAlpha = 0.78f,
                 tint = GlassColors.SurfaceElevated
             )
-            .verticalScrollEdgeShadows(railScrollState, shadowHeight = 14.dp)
+            .verticalScrollEdgeShadows(
+                railScrollState,
+                shadowHeight = 14.dp,
+                showScrollIndicator = false
+            )
             .verticalScroll(railScrollState)
             .padding(4.dp)
             .selectableGroup(),

@@ -67,6 +67,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -88,6 +89,53 @@ import dev.uzukip.launcher.ui.components.SmartPickerDialog
 import dev.uzukip.launcher.ui.components.SmartPickerSectionHeader
 import dev.uzukip.launcher.ui.components.verticalScrollEdgeShadows
 import dev.uzukip.launcher.ui.icons.AdaptiveAppIcon
+
+internal fun computeFolderGridMaxHeightDp(
+    appCount: Int,
+    columns: Int,
+    iconSizeDp: Float,
+    showLabels: Boolean,
+    labelLines: Int,
+    labelLineHeightDp: Float,
+    reverseLayout: Boolean,
+    budgetMaxDp: Float
+): Float {
+    if (appCount <= 0 || columns <= 0 || budgetMaxDp <= 0f) return budgetMaxDp
+    val tileVerticalPaddingDp = 10f
+    val iconLabelGapDp = 4f
+    val rowSpacingDp = 12f
+    val contentEdgePaddingDp = 16f
+
+    val labelBlockDp = if (showLabels && labelLines > 0) {
+        iconLabelGapDp + labelLines * labelLineHeightDp
+    } else {
+        0f
+    }
+    val tileHeightDp = iconSizeDp + tileVerticalPaddingDp + labelBlockDp
+    val totalRows = (appCount + columns - 1) / columns
+    val fullContentHeightDp = contentEdgePaddingDp * 2f +
+        totalRows * tileHeightDp +
+        (totalRows - 1).coerceAtLeast(0) * rowSpacingDp
+
+    if (fullContentHeightDp <= budgetMaxDp) {
+        return budgetMaxDp
+    }
+
+    val rawPeekDp = if (reverseLayout) {
+        // Bottom of the next row peeks in from the top edge: clear the label block + ~45% of the icon.
+        5f + labelBlockDp + iconSizeDp * 0.45f
+    } else {
+        // Top of the next row peeks in from the bottom edge: clear top padding + ~55% of the icon.
+        5f + iconSizeDp * 0.55f
+    }
+    val peekHeightDp = rawPeekDp.coerceAtMost(tileHeightDp * 0.8f)
+    val rowStepDp = tileHeightDp + rowSpacingDp
+    val fullVisibleRows = ((budgetMaxDp - contentEdgePaddingDp - peekHeightDp) / rowStepDp).toInt()
+    if (fullVisibleRows < 1) {
+        return budgetMaxDp
+    }
+    return (contentEdgePaddingDp + fullVisibleRows * rowStepDp + peekHeightDp).coerceAtMost(budgetMaxDp)
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -316,18 +364,30 @@ fun FolderOpenDialog(
                 }
             } else {
                 val folderGridState = rememberLazyGridState()
+                val columns = if (isImmersive) settings.drawerColumns.coerceIn(4, 6) else 4
+                val labelLineHeightSp = (settings.drawerLabelSizeSp.coerceIn(10, 16) + 3).sp
+                val labelLineHeightDp = with(LocalDensity.current) { labelLineHeightSp.toDp().value }
+                val folderMaxHeight = computeFolderGridMaxHeightDp(
+                    appCount = apps.size,
+                    columns = columns,
+                    iconSizeDp = iconSize.value,
+                    showLabels = settings.showDrawerLabels,
+                    labelLines = labelLines,
+                    labelLineHeightDp = labelLineHeightDp,
+                    reverseLayout = bottomRightFlow,
+                    budgetMaxDp = if (isImmersive) 540f else 360f
+                ).dp
                 CompositionLocalProvider(LocalLayoutDirection provides gridDirection) {
                     LazyVerticalGrid(
                         state = folderGridState,
-                        columns = GridCells.Fixed(if (isImmersive) settings.drawerColumns.coerceIn(4, 6) else 4),
+                        columns = GridCells.Fixed(columns),
                         reverseLayout = bottomRightFlow,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = if (isImmersive) 540.dp else 360.dp)
+                            .heightIn(max = folderMaxHeight)
                             .verticalScrollEdgeShadows(
                                 state = folderGridState,
-                                reverseLayout = bottomRightFlow,
-                                shadowHeight = 36.dp
+                                reverseLayout = bottomRightFlow
                             ),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),

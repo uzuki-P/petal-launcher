@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.uzukip.launcher.data.AppRepository
 import dev.uzukip.launcher.data.AppShortcutItem
+import dev.uzukip.launcher.data.BackupExportFormat
 import dev.uzukip.launcher.data.LauncherBackupManager
 import dev.uzukip.launcher.data.LauncherPreferencesRepository
 import dev.uzukip.launcher.data.PersistedLauncherState
@@ -1112,19 +1113,23 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         statusMessage.value = null
     }
 
-    fun exportBackup(uri: Uri) {
+    fun exportBackup(uri: Uri, format: BackupExportFormat = BackupExportFormat.SMART_LAUNCHER_COMPAT) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val state = prefsRepo.stateFlow.first()
                     val resolver = getApplication<Application>().contentResolver
                     resolver.openOutputStream(uri)?.use { out ->
-                        LauncherBackupManager.exportBackup(state, out)
+                        LauncherBackupManager.exportBackup(state, out, format)
                     } ?: error("Unable to open destination file")
                 }
             }
             result.onSuccess {
-                showStatus("Backup saved (.slbk)")
+                val label = when (format) {
+                    BackupExportFormat.FULL_PETAL -> "Full backup saved (.json)"
+                    BackupExportFormat.SMART_LAUNCHER_COMPAT -> "Smart Launcher-compatible backup saved (.slbk)"
+                }
+                showStatus(label)
             }.onFailure { err ->
                 CrashLogStore.log("Backup", "Export failed", err)
                 showStatus("Backup failed: ${err.message ?: "unknown error"}")

@@ -701,7 +701,7 @@ class MainActivity : FragmentActivity() {
                     onChangeVaultKey = ::changeVaultKey,
                     onHideApp = viewModel::hideApp,
                     onUnhideApp = viewModel::unhideApp,
-                    onExportBackup = viewModel::exportBackup,
+                    onExportBackup = { uri, format -> viewModel.exportBackup(uri, format) },
                     onImportBackup = viewModel::importBackup,
                     onShowStatus = viewModel::showStatus
                 )

@@ -110,11 +110,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -135,6 +139,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.uzukip.launcher.BuildConfig
 import dev.uzukip.launcher.data.AppRepository
+import dev.uzukip.launcher.data.BackupExportFormat
 import dev.uzukip.launcher.data.SecurityHelper
 import dev.uzukip.launcher.diagnostics.CrashLogStore
 import dev.uzukip.launcher.diagnostics.CrashReport
@@ -208,7 +213,7 @@ fun SettingsOverlay(
     onChangeVaultKey: (String?, String, (String?) -> Unit) -> Unit,
     onHideApp: (String) -> Unit,
     onUnhideApp: (String) -> Unit,
-    onExportBackup: (Uri) -> Unit,
+    onExportBackup: (Uri, BackupExportFormat) -> Unit,
     onImportBackup: (Uri) -> Unit,
     onShowStatus: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -294,7 +299,11 @@ fun SettingsOverlay(
         label = "Settings navigation"
     ) { section ->
         val isHome = section == SettingsSection.HOME
+        val isHomeScreenSection = section == SettingsSection.HOME_SCREEN
         val scrollState = if (isHome) homeScrollState else rememberScrollState()
+        var homePreviewDockIconSize by remember(settings.dockIconSizeDp) {
+            mutableIntStateOf(settings.dockIconSizeDp.coerceIn(38, 60))
+        }
         val navigationIcon: @Composable () -> Unit = {
             IconButton(onClick = {
                 if (isHome) onClose() else currentSection = parentSectionOf(section)
@@ -303,7 +312,15 @@ fun SettingsOverlay(
             }
         }
         Scaffold(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (isHomeScreenSection) {
+                        Modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                    } else {
+                        Modifier
+                    }
+                ),
             containerColor = MaterialTheme.colorScheme.surface,
             topBar = {
                 TopAppBar(
@@ -314,25 +331,44 @@ fun SettingsOverlay(
         ) { innerPadding ->
             val useVerticalScroll = section != SettingsSection.MANAGE_HIDDEN_APPS
             Column(
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
                     .padding(innerPadding)
                     .consumeWindowInsets(innerPadding)
                     .imePadding()
-                    .then(
-                        if (useVerticalScroll) {
-                            Modifier
-                                .verticalScrollEdgeShadows(scrollState)
-                                .verticalScroll(scrollState)
-                        } else {
-                            Modifier
-                        }
-                    )
-                    .padding(
-                        horizontal = if (isHome) 0.dp else 16.dp,
-                        vertical = if (isHome) 4.dp else 10.dp
-                    ),
-                verticalArrangement = Arrangement.spacedBy(if (isHome) 4.dp else 14.dp)
             ) {
+                if (isHomeScreenSection) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                    ) {
+                        HomeDockPreviewCard(
+                            uiState = uiState,
+                            appRepository = appRepository,
+                            previewIconSizeDp = homePreviewDockIconSize
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .then(
+                            if (useVerticalScroll) {
+                                Modifier
+                                    .verticalScrollEdgeShadows(scrollState)
+                                    .verticalScroll(scrollState)
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .padding(
+                            horizontal = if (isHome) 0.dp else 16.dp,
+                            vertical = if (isHome) 4.dp else 10.dp
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(if (isHome) 4.dp else 14.dp)
+                ) {
                 when (section) {
                     SettingsSection.HOME -> SettingsHome(
                         uiState = uiState,
@@ -373,7 +409,8 @@ fun SettingsOverlay(
                     )
                     SettingsSection.HOME_SCREEN -> HomeScreenSettings(
                         uiState = uiState,
-                        appRepository = appRepository,
+                        dockIconSize = homePreviewDockIconSize,
+                        onDockIconSizeChange = { homePreviewDockIconSize = it },
                         onUpdateSettings = onUpdateSettings,
                         onOpenIconAppearance = {
                             iconReturnSection = SettingsSection.HOME_SCREEN
@@ -415,6 +452,7 @@ fun SettingsOverlay(
                         onShowStatus = onShowStatus
                     )
                 }
+            }
             }
         }
     }
@@ -1100,22 +1138,14 @@ private fun IconAppearanceControls(
 @Composable
 private fun HomeScreenSettings(
     uiState: LauncherUiState,
-    appRepository: AppRepository,
+    dockIconSize: Int,
+    onDockIconSizeChange: (Int) -> Unit,
     onUpdateSettings: ((LauncherSettings) -> LauncherSettings) -> Unit,
     onOpenIconAppearance: () -> Unit
 ) {
     val settings = uiState.settings
     val appearance = settings.iconAppearance
     val colors = MaterialTheme.colorScheme
-    var dockIconSize by remember(settings.dockIconSizeDp) {
-        mutableIntStateOf(settings.dockIconSizeDp.coerceIn(38, 60))
-    }
-
-    HomeDockPreviewCard(
-        uiState = uiState,
-        appRepository = appRepository,
-        previewIconSizeDp = dockIconSize
-    )
 
     SettingsLinkGroup(
         null,
@@ -1145,7 +1175,7 @@ private fun HomeScreenSettings(
                 onUpdateSettings { it.copy(dockIconSizeDp = finalSize) }
             }
         ) { size ->
-            dockIconSize = size.roundToInt()
+            onDockIconSizeChange(size.roundToInt())
         }
         SettingsToggle("Show dock background", settings.showDockBackground) { enabled ->
             onUpdateSettings { it.copy(showDockBackground = enabled) }
@@ -1792,14 +1822,19 @@ private fun ColumnScope.ManageHiddenAppsSettings(
 
 @Composable
 private fun BackupSettings(
-    onExportBackup: (Uri) -> Unit,
+    onExportBackup: (Uri, BackupExportFormat) -> Unit,
     onImportBackup: (Uri) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    val createBackupLauncher = rememberLauncherForActivityResult(
+    val createFullBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) onExportBackup(uri, BackupExportFormat.FULL_PETAL)
+    }
+    val createSlbkBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
-        if (uri != null) onExportBackup(uri)
+        if (uri != null) onExportBackup(uri, BackupExportFormat.SMART_LAUNCHER_COMPAT)
     }
     val openBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -1809,18 +1844,27 @@ private fun BackupSettings(
 
     SettingsCard("Create Backup", color = colors.surfaceContainerHigh) {
         Text(
-            text = "Saves your Petal Launcher layout, dock pages, home shortcuts, folders, category overrides, and settings as a .slbk archive. Also includes Smart Launcher-style preferences and category data for best-effort compatibility.",
+            text = "Choose Full Backup (.json) for a native Petal Launcher snapshot of all layouts, dock pages, folders, custom icons, and settings, or Smart Launcher Compatible (.slbk) to also include Smart Launcher-style preferences and categories.",
             style = MaterialTheme.typography.bodyMedium,
             color = colors.onSurfaceVariant
         )
         FilledTonalButton(
             onClick = {
                 val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-                createBackupLauncher.launch("petal-launcher-$stamp.slbk")
+                createFullBackupLauncher.launch("petal-launcher-$stamp.json")
             },
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Export Backup (.slbk)")
+            Text("Export Full Backup (.json)")
+        }
+        OutlinedButton(
+            onClick = {
+                val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                createSlbkBackupLauncher.launch("petal-launcher-$stamp.slbk")
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Export Smart Launcher Compatible (.slbk)")
         }
     }
 
@@ -2059,25 +2103,31 @@ private fun HomeDockPreviewCard(
         Modifier
     }
 
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color(0xFF161D33),
-                            Color(0xFF1F2A44),
-                            Color(0xFF121726)
-                        )
+    val previewShape = RoundedCornerShape(28.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                val radius = 28.dp.toPx()
+                drawRoundRect(
+                    color = Color.Black,
+                    cornerRadius = CornerRadius(radius, radius),
+                    blendMode = BlendMode.Clear
+                )
+            }
+            .clip(previewShape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color.Black.copy(alpha = 0.30f),
+                        Color.Black.copy(alpha = 0.08f),
+                        Color.Black.copy(alpha = 0.18f)
                     )
                 )
-                .padding(horizontal = 14.dp, vertical = 14.dp)
-        ) {
+            )
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), previewShape)
+            .padding(horizontal = 14.dp, vertical = 14.dp)
+    ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -2190,7 +2240,6 @@ private fun HomeDockPreviewCard(
             }
         }
     }
-}
 
 @Composable
 private fun AppDrawerPreviewCard(

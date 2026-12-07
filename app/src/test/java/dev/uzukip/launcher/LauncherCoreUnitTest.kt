@@ -1,6 +1,7 @@
 package dev.uzukip.launcher
 
 import dev.uzukip.launcher.data.AppCategorizer
+import dev.uzukip.launcher.data.BackupExportFormat
 import dev.uzukip.launcher.data.LauncherBackupManager
 import dev.uzukip.launcher.data.PersistedLauncherState
 import dev.uzukip.launcher.data.PetalBackupPayload
@@ -14,7 +15,9 @@ import dev.uzukip.launcher.model.HomeFolderItem
 import dev.uzukip.launcher.model.LauncherSettings
 import dev.uzukip.launcher.model.SettingsRoute
 import dev.uzukip.launcher.model.VibrationStrength
+import dev.uzukip.launcher.ui.components.computeScrollThumbMetrics
 import dev.uzukip.launcher.ui.drawer.DrawerDragMath
+import dev.uzukip.launcher.ui.drawer.computeFolderGridMaxHeightDp
 import dev.uzukip.launcher.ui.settings.SettingsSearch
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -331,5 +334,88 @@ class LauncherCoreUnitTest {
         assertTrue(backupResults.any { it.route == SettingsRoute.BACKUP })
 
         assertTrue(LauncherSettings().diagnosticLoggingEnabled)
+    }
+
+    @Test
+    fun folderGridMaxHeightGuaranteesIconPeekOnOverflow() {
+        // Fits completely: returns full budget without shrinking.
+        val fits = computeFolderGridMaxHeightDp(
+            appCount = 12,
+            columns = 6,
+            iconSizeDp = 50f,
+            showLabels = true,
+            labelLines = 2,
+            labelLineHeightDp = 15f,
+            reverseLayout = true,
+            budgetMaxDp = 540f
+        )
+        assertEquals(540f, fits, 0.01f)
+
+        // Overflows with 2-line labels in reverseLayout (bottom-right flow):
+        // Tile height = 50 + 10 + 4 + 30 = 94dp, row step = 106dp, peek = 5 + 34 + 22.5 = 61.5dp.
+        // 4 full rows + peek = 16 + 4*106 + 61.5 = 501.5dp (<= 540dp).
+        val reverseOverflow = computeFolderGridMaxHeightDp(
+            appCount = 36,
+            columns = 6,
+            iconSizeDp = 50f,
+            showLabels = true,
+            labelLines = 2,
+            labelLineHeightDp = 15f,
+            reverseLayout = true,
+            budgetMaxDp = 540f
+        )
+        assertEquals(501.5f, reverseOverflow, 0.01f)
+
+        // Overflows in standard top-to-bottom layout:
+        // Peek = 5 + 27.5 = 32.5dp -> 4 full rows + peek = 16 + 4*106 + 32.5 = 472.5dp.
+        val topDownOverflow = computeFolderGridMaxHeightDp(
+            appCount = 36,
+            columns = 6,
+            iconSizeDp = 50f,
+            showLabels = true,
+            labelLines = 2,
+            labelLineHeightDp = 15f,
+            reverseLayout = false,
+            budgetMaxDp = 540f
+        )
+        assertEquals(472.5f, topDownOverflow, 0.01f)
+    }
+
+    @Test
+    fun scrollThumbMetricsRespectBoundsAndReverseLayout() {
+        val top = computeScrollThumbMetrics(scrollFraction = 0f, viewportFraction = 0.5f, reverseLayout = false)
+        assertEquals(0f, top.topFraction, 0.001f)
+        assertEquals(0.5f, top.heightFraction, 0.001f)
+
+        val bottom = computeScrollThumbMetrics(scrollFraction = 1f, viewportFraction = 0.5f, reverseLayout = false)
+        assertEquals(0.5f, bottom.topFraction, 0.001f)
+
+        // In reverseLayout, scrollFraction = 0 sits at the visual bottom of the track.
+        val reverseStart = computeScrollThumbMetrics(scrollFraction = 0f, viewportFraction = 0.4f, reverseLayout = true)
+        assertEquals(0.6f, reverseStart.topFraction, 0.001f)
+        assertEquals(0.4f, reverseStart.heightFraction, 0.001f)
+
+        // Tiny viewport fraction is clamped to minimum thumb height (0.14).
+        val clamped = computeScrollThumbMetrics(scrollFraction = 0.5f, viewportFraction = 0.02f, reverseLayout = false)
+        assertEquals(0.14f, clamped.heightFraction, 0.001f)
+    }
+
+    @Test
+    fun fullBackupExportsValidPetalJsonPayload() {
+        val state = PersistedLauncherState(
+            settings = LauncherSettings(dockColumns = 6, drawerTwoLineLabels = true),
+            dockPages = listOf(DockPage(listOf("com.whatsapp", null, null, null, null))),
+            categoryOverrides = mapOf("com.whatsapp" to AppCategory.COMMUNICATION.id),
+            hiddenPackages = setOf("com.secret.app")
+        )
+        val out = ByteArrayOutputStream()
+        LauncherBackupManager.exportBackup(state, out, BackupExportFormat.FULL_PETAL)
+        val raw = out.toString(Charsets.UTF_8.name())
+        assertTrue(raw.trimStart().startsWith("{"))
+        val decoded = Json { ignoreUnknownKeys = true }.decodeFromString<PetalBackupPayload>(raw)
+        assertEquals(6, decoded.settings.dockColumns)
+        assertTrue(decoded.settings.drawerTwoLineLabels)
+        assertEquals(listOf("com.secret.app"), decoded.hiddenPackages)
+        assertEquals(AppCategory.COMMUNICATION.id, decoded.categoryOverrides["com.whatsapp"])
     }
 }

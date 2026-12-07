@@ -66,6 +66,11 @@ internal data class SqliteExtractResult(
     val dockPackages: List<String>
 )
 
+enum class BackupExportFormat {
+    FULL_PETAL,
+    SMART_LAUNCHER_COMPAT
+}
+
 object LauncherBackupManager {
 
     private const val PETAL_BACKUP_ENTRY = "petal_backup.json"
@@ -82,22 +87,30 @@ object LauncherBackupManager {
     private val inlinePackageColumns = setOf("packages", "packagenames", "package_names")
     private val homeContainers = setOf("desktop", "hotseat", "-100", "-101")
 
-    fun exportBackup(
+    fun exportFullBackup(
         state: PersistedLauncherState,
         outputStream: OutputStream
     ) {
-        val payload = PetalBackupPayload(
-            settings = state.settings,
-            dockPages = state.dockPages,
-            homeShortcuts = state.homeShortcuts,
-            homeFolders = state.homeFolders,
-            drawerFolders = state.drawerFolders,
-            customCategoryOrder = state.customCategoryOrder,
-            categoryOverrides = state.categoryOverrides,
-            appLabelOverrides = state.appLabelOverrides,
-            appIconOverrides = state.appIconOverrides,
-            hiddenPackages = state.hiddenPackages.sorted()
+        val payload = buildPayload(state)
+        val petalJson = json.encodeToString(payload)
+        outputStream.write(petalJson.toByteArray(Charsets.UTF_8))
+        outputStream.flush()
+        CrashLogStore.log(
+            "Backup",
+            "Exported full .json backup (${state.categoryOverrides.size} categories, ${state.drawerFolders.size} folders)"
         )
+    }
+
+    fun exportBackup(
+        state: PersistedLauncherState,
+        outputStream: OutputStream,
+        format: BackupExportFormat = BackupExportFormat.SMART_LAUNCHER_COMPAT
+    ) {
+        if (format == BackupExportFormat.FULL_PETAL) {
+            exportFullBackup(state, outputStream)
+            return
+        }
+        val payload = buildPayload(state)
         val petalJson = json.encodeToString(payload)
         val slPrefsXml = buildSmartLauncherPrefsXml(state.settings)
         val slCategoriesJson = buildSmartLauncherCategoriesJson(state)
@@ -120,6 +133,20 @@ object LauncherBackupManager {
             "Exported .slbk backup (${state.categoryOverrides.size} categories, ${state.drawerFolders.size} folders)"
         )
     }
+
+    private fun buildPayload(state: PersistedLauncherState): PetalBackupPayload =
+        PetalBackupPayload(
+            settings = state.settings,
+            dockPages = state.dockPages,
+            homeShortcuts = state.homeShortcuts,
+            homeFolders = state.homeFolders,
+            drawerFolders = state.drawerFolders,
+            customCategoryOrder = state.customCategoryOrder,
+            categoryOverrides = state.categoryOverrides,
+            appLabelOverrides = state.appLabelOverrides,
+            appIconOverrides = state.appIconOverrides,
+            hiddenPackages = state.hiddenPackages.sorted()
+        )
 
     fun importBackup(
         context: Context,
