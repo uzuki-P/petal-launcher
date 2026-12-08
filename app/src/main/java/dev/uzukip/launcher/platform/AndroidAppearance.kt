@@ -47,26 +47,30 @@ fun isLowBatteryOrPowerSave(context: Context): Boolean {
 
 /**
  * Applies the user's preferred launcher refresh rate (Max 120+ Hz, 90 Hz, 60 Hz, or System),
- * optionally capping to 60 Hz when Battery Saver is active or battery is low while unplugged.
+ * optionally capping to 60 Hz on low battery and dropping to the lowest refresh rate when idle.
  */
 @Suppress("DEPRECATION")
 fun applyRefreshRate(
     activity: Activity,
     mode: RefreshRateMode,
     capOnLowBattery: Boolean,
-    targetView: View? = null
+    targetView: View? = null,
+    idleLowRefresh: Boolean = false
 ) {
     runCatching {
         val window = activity.window ?: return
+        val isHighMode = mode == RefreshRateMode.MAX || mode == RefreshRateMode.HZ_90
         val effectiveMode = if (
             capOnLowBattery &&
-            (mode == RefreshRateMode.MAX || mode == RefreshRateMode.HZ_90) &&
+            isHighMode &&
             isLowBatteryOrPowerSave(activity)
         ) {
             RefreshRateMode.HZ_60
         } else {
             mode
         }
+        val dropForIdle = idleLowRefresh &&
+            (effectiveMode == RefreshRateMode.MAX || effectiveMode == RefreshRateMode.HZ_90)
 
         val attrs = window.attributes
         val display: Display? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -84,9 +88,11 @@ fun applyRefreshRate(
                     it.physicalHeight == currentMode.physicalHeight
             }.ifEmpty { listOf(currentMode) }
 
-            val pickedMode = when (effectiveMode) {
-                RefreshRateMode.MAX -> sameResModes.maxByOrNull { it.refreshRate } ?: currentMode
-                RefreshRateMode.HZ_90, RefreshRateMode.HZ_60 -> {
+            val pickedMode = when {
+                dropForIdle -> sameResModes.minByOrNull { it.refreshRate } ?: currentMode
+                effectiveMode == RefreshRateMode.MAX ->
+                    sameResModes.maxByOrNull { it.refreshRate } ?: currentMode
+                effectiveMode == RefreshRateMode.HZ_90 || effectiveMode == RefreshRateMode.HZ_60 -> {
                     val target = effectiveMode.targetHz ?: 60f
                     sameResModes
                         .filter { it.refreshRate <= target + 1f }
@@ -94,10 +100,14 @@ fun applyRefreshRate(
                         ?: sameResModes.minByOrNull { abs(it.refreshRate - target) }
                         ?: currentMode
                 }
-                RefreshRateMode.SYSTEM -> currentMode
+                else -> currentMode
             }
             desiredModeId = pickedMode.modeId
-            desiredHz = effectiveMode.targetHz ?: pickedMode.refreshRate
+            desiredHz = if (dropForIdle) {
+                pickedMode.refreshRate
+            } else {
+                effectiveMode.targetHz ?: pickedMode.refreshRate
+            }
         }
 
         if (attrs.preferredDisplayModeId != desiredModeId || attrs.preferredRefreshRate != desiredHz) {
@@ -107,16 +117,20 @@ fun applyRefreshRate(
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            // Keep touch boost enabled during idle drop so hardware touch ramps back immediately.
             window.setFrameRateBoostOnTouchEnabled(effectiveMode != RefreshRateMode.HZ_60)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            val powerBalanced = effectiveMode == RefreshRateMode.SYSTEM || effectiveMode == RefreshRateMode.HZ_60
+            val powerBalanced = dropForIdle ||
+                effectiveMode == RefreshRateMode.SYSTEM ||
+                effectiveMode == RefreshRateMode.HZ_60
             window.isFrameRatePowerSavingsBalanced = powerBalanced
-            val viewRate = when (effectiveMode) {
-                RefreshRateMode.MAX -> View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
-                RefreshRateMode.HZ_90 -> 90f
-                RefreshRateMode.HZ_60 -> 60f
-                RefreshRateMode.SYSTEM -> View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+            val viewRate = when {
+                dropForIdle -> View.REQUESTED_FRAME_RATE_CATEGORY_LOW
+                effectiveMode == RefreshRateMode.MAX -> View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+                effectiveMode == RefreshRateMode.HZ_90 -> 90f
+                effectiveMode == RefreshRateMode.HZ_60 -> 60f
+                else -> View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
             }
             window.decorView.requestedFrameRate = viewRate
             targetView?.requestedFrameRate = viewRate
@@ -148,7 +162,9 @@ fun MatchSystemBarsToTheme(
     statusBarVisibility: StatusBarVisibility = StatusBarVisibility.AUTO,
     lockPortrait: Boolean = false,
     refreshRateMode: RefreshRateMode = RefreshRateMode.MAX,
-    capRefreshRateOnLowBattery: Boolean = true
+    capRefreshRateOnLowBattery: Boolean = true,
+    lowerRefreshRateWhenIdle: Boolean = true,
+    onRefreshRateConfigApplied: (() -> Unit)? = null
 ) {
     val view = LocalView.current
     LaunchedEffect(
@@ -158,7 +174,8 @@ fun MatchSystemBarsToTheme(
         statusBarVisibility,
         lockPortrait,
         refreshRateMode,
-        capRefreshRateOnLowBattery
+        capRefreshRateOnLowBattery,
+        lowerRefreshRateWhenIdle
     ) {
         val controller = WindowCompat.getInsetsController(activity.window, view)
         controller.isAppearanceLightStatusBars = darkStatusIcons
@@ -178,6 +195,7 @@ fun MatchSystemBarsToTheme(
         if (activity.requestedOrientation != desiredOrientation) {
             activity.requestedOrientation = desiredOrientation
         }
-        applyRefreshRate(activity, refreshRateMode, capRefreshRateOnLowBattery, view)
+        applyRefreshRate(activity, refreshRateMode, capRefreshRateOnLowBattery, view, idleLowRefresh = false)
+        onRefreshRateConfigApplied?.invoke()
     }
 }

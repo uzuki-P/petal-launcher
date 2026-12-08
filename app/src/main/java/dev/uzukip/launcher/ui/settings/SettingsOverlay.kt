@@ -1049,6 +1049,15 @@ private fun GlobalAppearanceSettings(
         ) { cap ->
             onUpdateSettings { it.copy(capRefreshRateOnLowBattery = cap) }
         }
+        SettingsToggle(
+            label = "Lower refresh rate when idle",
+            subtitle = "Drops to lowest refresh rate after 3s of inactivity and ramps back on touch",
+            checked = settings.lowerRefreshRateWhenIdle,
+            enabled = settings.refreshRateMode == RefreshRateMode.MAX ||
+                settings.refreshRateMode == RefreshRateMode.HZ_90
+        ) { lower ->
+            onUpdateSettings { it.copy(lowerRefreshRateWhenIdle = lower) }
+        }
     }
 }
 

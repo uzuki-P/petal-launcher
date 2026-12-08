@@ -433,6 +433,7 @@ data class LauncherSettings(
     val lockPortrait: Boolean = false,
     val refreshRateMode: RefreshRateMode = RefreshRateMode.MAX,
     val capRefreshRateOnLowBattery: Boolean = true,
+    val lowerRefreshRateWhenIdle: Boolean = true,
     val drawerTransitionStyle: DrawerTransitionStyle = DrawerTransitionStyle.FADE,
     val showNotificationBadges: Boolean = true,
     val showNotificationCount: Boolean = false,

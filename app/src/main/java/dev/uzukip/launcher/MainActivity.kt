@@ -8,8 +8,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -125,10 +129,48 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private val idleHandler = Handler(Looper.getMainLooper())
+    private val idleRefreshDelayMs = 3_000L
+    private var isDisplayIdle = false
+    private val idleRefreshRunnable = Runnable {
+        val s = viewModel.uiState.value.settings
+        if (s.lowerRefreshRateWhenIdle) {
+            isDisplayIdle = true
+            applyRefreshRate(
+                this@MainActivity,
+                s.refreshRateMode,
+                s.capRefreshRateOnLowBattery,
+                idleLowRefresh = true
+            )
+        }
+    }
+
+    private fun noteUserActivity(scheduleIdleAfter: Boolean) {
+        idleHandler.removeCallbacks(idleRefreshRunnable)
+        val s = viewModel.uiState.value.settings
+        if (isDisplayIdle) {
+            isDisplayIdle = false
+            applyRefreshRate(
+                this,
+                s.refreshRateMode,
+                s.capRefreshRateOnLowBattery,
+                idleLowRefresh = false
+            )
+        }
+        if (scheduleIdleAfter && s.lowerRefreshRateWhenIdle) {
+            idleHandler.postDelayed(idleRefreshRunnable, idleRefreshDelayMs)
+        }
+    }
+
     private val powerStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val s = viewModel.uiState.value.settings
-            applyRefreshRate(this@MainActivity, s.refreshRateMode, s.capRefreshRateOnLowBattery)
+            applyRefreshRate(
+                this@MainActivity,
+                s.refreshRateMode,
+                s.capRefreshRateOnLowBattery,
+                idleLowRefresh = isDisplayIdle && s.lowerRefreshRateWhenIdle
+            )
         }
     }
 
@@ -195,7 +237,12 @@ class MainActivity : FragmentActivity() {
                 statusBarVisibility = uiState.settings.statusBarVisibility,
                 lockPortrait = uiState.settings.lockPortrait,
                 refreshRateMode = uiState.settings.refreshRateMode,
-                capRefreshRateOnLowBattery = uiState.settings.capRefreshRateOnLowBattery
+                capRefreshRateOnLowBattery = uiState.settings.capRefreshRateOnLowBattery,
+                lowerRefreshRateWhenIdle = uiState.settings.lowerRefreshRateWhenIdle,
+                onRefreshRateConfigApplied = {
+                    isDisplayIdle = false
+                    noteUserActivity(scheduleIdleAfter = true)
+                }
             )
 
             PetalLauncherTheme(
@@ -221,17 +268,43 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_POINTER_DOWN ->
+                noteUserActivity(scheduleIdleAfter = false)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                noteUserActivity(scheduleIdleAfter = true)
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        noteUserActivity(scheduleIdleAfter = true)
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onResume() {
         super.onResume()
+        isDisplayIdle = false
         val s = viewModel.uiState.value.settings
-        applyRefreshRate(this, s.refreshRateMode, s.capRefreshRateOnLowBattery)
+        applyRefreshRate(this, s.refreshRateMode, s.capRefreshRateOnLowBattery, idleLowRefresh = false)
+        noteUserActivity(scheduleIdleAfter = true)
+    }
+
+    override fun onPause() {
+        idleHandler.removeCallbacks(idleRefreshRunnable)
+        super.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
+            isDisplayIdle = false
             val s = viewModel.uiState.value.settings
-            applyRefreshRate(this, s.refreshRateMode, s.capRefreshRateOnLowBattery)
+            applyRefreshRate(this, s.refreshRateMode, s.capRefreshRateOnLowBattery, idleLowRefresh = false)
+            noteUserActivity(scheduleIdleAfter = true)
+        } else {
+            idleHandler.removeCallbacks(idleRefreshRunnable)
         }
     }
 
@@ -249,6 +322,7 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
+        idleHandler.removeCallbacks(idleRefreshRunnable)
         widgetHostViews.clear()
         runCatching { unregisterReceiver(packageReceiver) }
         runCatching { unregisterReceiver(powerStateReceiver) }
