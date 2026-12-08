@@ -9,6 +9,8 @@ import java.io.StringWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 data class CrashReport(
     val fileName: String,
@@ -27,6 +29,26 @@ object CrashLogStore {
     internal const val MAX_EVENT_LINES = 250
 
     private val lock = Any()
+    private val formatLock = Any()
+
+    // Guards the in-memory queue of routine log lines that have not reached disk yet.
+    private val pendingLock = Any()
+    private val pendingLines = ArrayList<String>()
+    private var drainScheduled = false
+
+    // Approximate line count of events.log, lazily read on the writer thread.
+    private var eventLineCount = -1
+
+    // Routine logging is written on a single background thread so callers on the main
+    // thread never block on disk I/O. Fatal crash capture stays synchronous.
+    private val ioExecutor: ExecutorService by lazy {
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "petal-crashlog-io").apply {
+                isDaemon = true
+                priority = Thread.MIN_PRIORITY
+            }
+        }
+    }
     private val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
     private val fileTimeFormat = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US)
 
@@ -69,7 +91,7 @@ object CrashLogStore {
     fun log(tag: String, message: String, throwable: Throwable? = null) {
         if (!isEnabled) return
         val ctx = appContext ?: return
-        val timestamp = synchronized(lock) { timeFormat.format(Date()) }
+        val timestamp = synchronized(formatLock) { timeFormat.format(Date()) }
         val line = buildString {
             append(timestamp)
             append(" [")
@@ -83,21 +105,57 @@ object CrashLogStore {
                 append(throwable.message ?: "(no message)")
             }
         }
-        synchronized(lock) {
-            runCatching {
-                val file = eventsFile(ctx)
-                val existing = if (file.exists()) file.readLines() else emptyList()
-                val trimmed = (existing + line).takeLast(MAX_EVENT_LINES)
-                file.writeText(trimmed.joinToString("\n") + "\n")
+        val shouldSchedule = synchronized(pendingLock) {
+            pendingLines.add(line)
+            if (drainScheduled) {
+                false
+            } else {
+                drainScheduled = true
+                true
+            }
+        }
+        if (shouldSchedule) {
+            val scheduled = runCatching { ioExecutor.execute { drainPending(ctx) } }.isSuccess
+            if (!scheduled) {
+                synchronized(pendingLock) { drainScheduled = false }
             }
         }
     }
 
+    private fun drainPending(ctx: Context) {
+        synchronized(lock) {
+            val lines = synchronized(pendingLock) {
+                drainScheduled = false
+                if (pendingLines.isEmpty()) return
+                val copy = ArrayList(pendingLines)
+                pendingLines.clear()
+                copy
+            }
+            runCatching {
+                val file = eventsFile(ctx)
+                if (eventLineCount < 0) {
+                    eventLineCount = if (file.exists()) file.readLines().size else 0
+                }
+                file.appendText(lines.joinToString(separator = "\n", postfix = "\n"))
+                eventLineCount += lines.size
+                // Trim in batches so the file is not rewritten on every append.
+                if (eventLineCount > MAX_EVENT_LINES * 2) {
+                    val trimmed = file.readLines().takeLast(MAX_EVENT_LINES)
+                    file.writeText(trimmed.joinToString(separator = "\n", postfix = "\n"))
+                    eventLineCount = trimmed.size
+                }
+            }
+        }
+    }
+
+    private fun pendingSnapshot(): List<String> =
+        synchronized(pendingLock) { ArrayList(pendingLines) }
+
     fun recordCrash(context: Context, thread: Thread, throwable: Throwable): CrashReport? {
         if (!isEnabled) return null
         val now = System.currentTimeMillis()
-        val formattedTime = synchronized(lock) { timeFormat.format(Date(now)) }
-        val fileStamp = synchronized(lock) { fileTimeFormat.format(Date(now)) }
+        val formattedTime = synchronized(formatLock) { timeFormat.format(Date(now)) }
+        val fileStamp = synchronized(formatLock) { fileTimeFormat.format(Date(now)) }
         val fileName = "crash_$fileStamp.txt"
         val title = "${throwable.javaClass.simpleName}: ${throwable.message ?: "No message"}"
         val stackTrace = StringWriter().also { sw ->
@@ -174,13 +232,13 @@ object CrashLogStore {
         return synchronized(lock) {
             runCatching {
                 val file = eventsFile(context)
-                if (!file.exists()) emptyList() else file.readLines().takeLast(maxLines)
-            }.getOrDefault(emptyList())
-        }
+                if (!file.exists()) emptyList() else file.readLines()
+            }.getOrDefault(emptyList()) + pendingSnapshot()
+        }.takeLast(maxLines)
     }
 
     fun buildDiagnosticBundle(context: Context): String {
-        val now = synchronized(lock) { timeFormat.format(Date()) }
+        val now = synchronized(formatLock) { timeFormat.format(Date()) }
         val crashes = listCrashReports(context)
         val events = readRecentEvents(context, maxLines = 120)
         return buildString {
@@ -208,8 +266,10 @@ object CrashLogStore {
     fun clearAll(context: Context) {
         synchronized(lock) {
             runCatching {
+                synchronized(pendingLock) { pendingLines.clear() }
                 crashesDir(context).listFiles()?.forEach { it.delete() }
                 eventsFile(context).delete()
+                eventLineCount = 0
             }
         }
     }

@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -40,12 +41,9 @@ import kotlinx.coroutines.withContext
 data class LauncherUiState(
     val isLoading: Boolean = true,
     val allApps: List<AppInfo> = emptyList(),
-    val visibleAppsByCategory: Map<AppCategory, List<AppInfo>> = emptyMap(),
-    val drawerEntriesByCategory: Map<AppCategory, List<DrawerGridEntry>> = emptyMap(),
     val drawerEntriesByCategoryId: Map<String, List<DrawerGridEntry>> = emptyMap(),
     val allDrawerEntries: List<DrawerGridEntry> = emptyList(),
     val drawerFolders: List<DrawerFolder> = emptyList(),
-    val customOrderedCategories: Set<AppCategory> = emptySet(),
     val customOrderedCategoryIds: Set<String> = emptySet(),
     val hiddenApps: List<AppInfo> = emptyList(),
     val dockPages: List<DockPage> = listOf(DockPage(), DockPage()),
@@ -65,33 +63,76 @@ data class LauncherUiState(
     val vaultBiometricVerifiedStep: Boolean = false,
     val statusMessage: String? = null
 ) {
+    /**
+     * Quick Search matches for [searchQuery]. Computed on access, so UI callers should
+     * memoize it (see `AppDrawerSheet`) keyed on the query and app inputs.
+     */
     val searchResults: List<AppInfo>
-        get() {
-            val q = searchQuery.trim().lowercase()
-            if (q.isEmpty()) return emptyList()
-            val hiddenSet = hiddenApps.map { it.packageName }.toSet()
-            val catLabelById = settings.allDrawerCategories.associate { it.id to it.label }
-            return allApps
-                .asSequence()
-                .filter { it.packageName !in hiddenSet }
-                .filter {
-                    it.label.lowercase().contains(q) ||
-                        it.defaultLabel.lowercase().contains(q) ||
-                        it.packageName.lowercase().contains(q) ||
-                        (catLabelById[it.categoryId] ?: it.category.label).lowercase().contains(q)
-                }
-                .sortedWith(
-                    compareByDescending<AppInfo> { it.label.lowercase().startsWith(q) }
-                        .thenBy { it.label.lowercase() }
-                )
-                .toList()
-        }
+        get() = computeSearchResults(
+            query = searchQuery,
+            allApps = allApps,
+            hiddenApps = hiddenApps,
+            categories = settings.allDrawerCategories
+        )
 
     fun resolveApp(packageName: String?): AppInfo? {
         if (packageName.isNullOrBlank()) return null
         return allApps.firstOrNull { it.packageName == packageName }
     }
 }
+
+fun computeSearchResults(
+    query: String,
+    allApps: List<AppInfo>,
+    hiddenApps: List<AppInfo>,
+    categories: List<DrawerCategory>
+): List<AppInfo> {
+    val q = query.trim().lowercase()
+    if (q.isEmpty()) return emptyList()
+    val hiddenSet = hiddenApps.mapTo(HashSet(hiddenApps.size)) { it.packageName }
+    val catLabelById = categories.associate { it.id to it.label }
+    return allApps
+        .asSequence()
+        .filter { it.packageName !in hiddenSet }
+        .map { it to it.label.lowercase() }
+        .filter { (app, label) ->
+            label.contains(q) ||
+                app.defaultLabel.lowercase().contains(q) ||
+                app.packageName.lowercase().contains(q) ||
+                (catLabelById[app.categoryId] ?: app.category.label).lowercase().contains(q)
+        }
+        .sortedWith(
+            compareByDescending<Pair<AppInfo, String>> { it.second.startsWith(q) }
+                .thenBy { it.second }
+        )
+        .map { it.first }
+        .toList()
+}
+
+/** Inputs that affect app/category/folder derivation. Transient UI state is excluded on purpose. */
+private data class DerivedAppsInputs(
+    val apps: List<AppInfo>,
+    val categories: List<DrawerCategory>,
+    val categoryOverrides: Map<String, String>,
+    val appLabelOverrides: Map<String, String>,
+    val appIconOverrides: Map<String, CustomIconOverride>,
+    val hiddenPackages: Set<String>,
+    val drawerFolders: List<DrawerFolder>,
+    val customCategoryOrder: Map<String, List<String>>
+)
+
+private data class DerivedApps(
+    val allApps: List<AppInfo>,
+    val hiddenApps: List<AppInfo>,
+    val drawerEntriesByCategoryId: Map<String, List<DrawerGridEntry>>,
+    val allDrawerEntries: List<DrawerGridEntry>,
+    val customOrderedCategoryIds: Set<String>
+)
+
+private data class DerivedSnapshot(
+    val persisted: PersistedLauncherState,
+    val apps: DerivedApps
+)
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -143,13 +184,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         )
     }
 
+    // Only touched from the derivation flow below, which runs sequentially.
+    private var lastDerivedInputs: DerivedAppsInputs? = null
+    private var lastDerivedApps: DerivedApps? = null
+
+    // Heavy app/category/folder derivation runs off the main thread and only when its inputs
+    // change, so search typing, overlays, and status messages never re-sort the app list.
+    private val derivedFlow = combine(rawApps, prefsRepo.stateFlow) { apps, persisted ->
+        DerivedSnapshot(persisted, deriveApps(apps, persisted))
+    }.flowOn(Dispatchers.Default)
+
     val uiState: StateFlow<LauncherUiState> = combine(
         isLoading,
-        rawApps,
-        prefsRepo.stateFlow,
+        derivedFlow,
         ephemeralFlow
-    ) { loading, apps, persisted, ephemeral ->
-        buildUiState(loading, apps, persisted, ephemeral)
+    ) { loading, derived, ephemeral ->
+        buildUiState(loading, derived, ephemeral)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -167,12 +217,26 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private fun buildUiState(
-        loading: Boolean,
-        apps: List<AppInfo>,
-        persisted: PersistedLauncherState,
-        ephemeral: EphemeralState
-    ): LauncherUiState {
+    private fun deriveApps(apps: List<AppInfo>, persisted: PersistedLauncherState): DerivedApps {
+        val inputs = DerivedAppsInputs(
+            apps = apps,
+            categories = persisted.settings.allDrawerCategories,
+            categoryOverrides = persisted.categoryOverrides,
+            appLabelOverrides = persisted.appLabelOverrides,
+            appIconOverrides = persisted.appIconOverrides,
+            hiddenPackages = persisted.hiddenPackages,
+            drawerFolders = persisted.drawerFolders,
+            customCategoryOrder = persisted.customCategoryOrder
+        )
+        val cached = lastDerivedApps
+        if (cached != null && inputs == lastDerivedInputs) return cached
+        val derived = computeDerivedApps(apps, persisted)
+        lastDerivedInputs = inputs
+        lastDerivedApps = derived
+        return derived
+    }
+
+    private fun computeDerivedApps(apps: List<AppInfo>, persisted: PersistedLauncherState): DerivedApps {
         val validCategoryIds = persisted.settings.allDrawerCategories.map { it.id }.toSet()
         val recategorized = apps.map { app ->
             val overrideId = persisted.categoryOverrides[app.packageName]?.takeIf { it in validCategoryIds }
@@ -191,20 +255,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val visible = recategorized.filter { it.packageName !in hiddenSet }
         val hidden = recategorized.filter { it.packageName in hiddenSet }
 
-        val byCategory = AppCategory.entries.associateWith { cat ->
-            visible.filter { it.categoryId == cat.id }.sortedBy { it.label.lowercase() }
-        }
         val visibleByPkg = visible.associateBy { it.packageName }
         val customOrderedCategoryIds = persisted.customCategoryOrder.keys
-        val customOrderedCategories = customOrderedCategoryIds
-            .mapNotNull { AppCategory.fromId(it) }
-            .toSet()
 
+        // Group and sort once instead of filtering + sorting the full list per category.
+        val visibleSortedByLabel = visible.sortedBy { it.label.lowercase() }
+        val sortedAppsByCategoryId = visibleSortedByLabel.groupBy { it.categoryId }
+        val foldersByCategoryId = persisted.drawerFolders.groupBy { it.categoryId }
         val entriesByCategoryId = persisted.settings.allDrawerCategories.associate { drawerCat ->
             val catId = drawerCat.id
-            val catApps = visible.filter { it.categoryId == catId }.sortedBy { it.label.lowercase() }
-            val catFolders = persisted.drawerFolders
-                .filter { it.categoryId == catId }
+            val catApps = sortedAppsByCategoryId[catId].orEmpty()
+            val catFolders = foldersByCategoryId[catId].orEmpty()
                 .map { folder ->
                     val folderApps = folder.packageNames.mapNotNull { visibleByPkg[it] }
                     DrawerGridEntry.FolderEntry(folder = folder, apps = folderApps)
@@ -236,9 +297,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             }
             catId to ordered
         }
-        val entriesByCategory = AppCategory.entries.associateWith { cat ->
-            entriesByCategoryId[cat.id].orEmpty()
-        }
 
         val allFolders = persisted.drawerFolders.map { folder ->
             val folderApps = folder.packageNames.mapNotNull { visibleByPkg[it] }
@@ -247,13 +305,29 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val allFolderedPackages = allFolders
             .flatMap { entry -> entry.apps.map { it.packageName } }
             .toSet()
-        val allLooseApps = visible
+        val allLooseApps = visibleSortedByLabel
             .filterNot { it.packageName in allFolderedPackages }
-            .sortedBy { it.label.lowercase() }
             .map { DrawerGridEntry.AppEntry(it) }
         val allDrawerEntries: List<DrawerGridEntry> =
             allFolders.sortedBy { it.folder.name.lowercase() } + allLooseApps
 
+        return DerivedApps(
+            allApps = recategorized,
+            hiddenApps = hidden,
+            drawerEntriesByCategoryId = entriesByCategoryId,
+            allDrawerEntries = allDrawerEntries,
+            customOrderedCategoryIds = customOrderedCategoryIds
+        )
+    }
+
+    private fun buildUiState(
+        loading: Boolean,
+        derived: DerivedSnapshot,
+        ephemeral: EphemeralState
+    ): LauncherUiState {
+        val persisted = derived.persisted
+        val apps = derived.apps
+        val hiddenSet = persisted.hiddenPackages
         val visibleDrawerCategories = persisted.settings.visibleDrawerCategories
         val effectiveSelectedCategoryId = if (visibleDrawerCategories.any { it.id == ephemeral.selectedCategoryId }) {
             ephemeral.selectedCategoryId
@@ -264,15 +338,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
         return LauncherUiState(
             isLoading = loading,
-            allApps = recategorized,
-            visibleAppsByCategory = byCategory,
-            drawerEntriesByCategory = entriesByCategory,
-            drawerEntriesByCategoryId = entriesByCategoryId,
-            allDrawerEntries = allDrawerEntries,
+            allApps = apps.allApps,
+            drawerEntriesByCategoryId = apps.drawerEntriesByCategoryId,
+            allDrawerEntries = apps.allDrawerEntries,
             drawerFolders = persisted.drawerFolders,
-            customOrderedCategories = customOrderedCategories,
-            customOrderedCategoryIds = customOrderedCategoryIds,
-            hiddenApps = hidden,
+            customOrderedCategoryIds = apps.customOrderedCategoryIds,
+            hiddenApps = apps.hiddenApps,
             dockPages = persisted.dockPages,
             homeWidgets = persisted.homeWidgets,
             homeShortcuts = persisted.homeShortcuts.filterNot { it.packageName in hiddenSet },
@@ -295,7 +366,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun refreshApps() {
         viewModelScope.launch {
             isLoading.value = true
-            val persisted = prefsRepo.stateFlow.first()
+            val persisted = prefsRepo.current()
             val apps = appRepository.loadInstalledApps(persisted.categoryOverrides)
             rawApps.value = apps
             if (!persisted.dockSeeded && apps.isNotEmpty()) {
@@ -387,12 +458,25 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun selectCategoryId(categoryId: String) {
         selectedCategoryId.value = categoryId
+        val settings = uiState.value.settings
+        if (!settings.rememberLastCategory) return
+        // Skip the DataStore transaction when the persisted ID already matches. The fast path
+        // is only trusted while no write is in flight, since uiState may not reflect it yet.
+        if (pendingCategoryWrites == 0 && settings.lastCategoryId == categoryId) return
+        pendingCategoryWrites++
         viewModelScope.launch {
-            if (uiState.value.settings.rememberLastCategory) {
-                prefsRepo.updateSettings { it.copy(lastCategoryId = categoryId) }
+            try {
+                prefsRepo.updateSettings { current ->
+                    if (current.lastCategoryId == categoryId) current else current.copy(lastCategoryId = categoryId)
+                }
+            } finally {
+                pendingCategoryWrites--
             }
         }
     }
+
+    // Main-thread only: number of lastCategoryId writes launched but not yet committed.
+    private var pendingCategoryWrites = 0
 
     fun updateSearchQuery(query: String) {
         searchQuery.value = query
@@ -447,7 +531,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun addAppToHome(app: AppInfo) {
         viewModelScope.launch {
-            val existing = prefsRepo.stateFlow.first().homeShortcuts
+            val existing = prefsRepo.current().homeShortcuts
             val (col, row) = nextHomeShortcutPosition(existing)
             val item = HomeShortcutItem(
                 id = UUID.randomUUID().toString(),
@@ -464,7 +548,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun addShortcutToHome(shortcut: AppShortcutItem) {
         viewModelScope.launch {
-            val existing = prefsRepo.stateFlow.first().homeShortcuts
+            val existing = prefsRepo.current().homeShortcuts
             val (col, row) = nextHomeShortcutPosition(existing)
             val item = HomeShortcutItem(
                 id = UUID.randomUUID().toString(),
@@ -482,7 +566,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun updateHomeShortcut(item: HomeShortcutItem) {
         viewModelScope.launch {
             val clamped = item.clamped()
-            val existing = prefsRepo.stateFlow.first().homeShortcuts
+            val existing = prefsRepo.current().homeShortcuts
             val updated = existing.map { if (it.id == clamped.id) clamped else it }
             prefsRepo.saveHomeShortcuts(updated)
         }
@@ -490,7 +574,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun removeHomeShortcut(shortcutItemId: String) {
         viewModelScope.launch {
-            val existing = prefsRepo.stateFlow.first().homeShortcuts
+            val existing = prefsRepo.current().homeShortcuts
             prefsRepo.saveHomeShortcuts(existing.filterNot { it.id == shortcutItemId })
             showStatus("Removed from Home")
         }
@@ -538,7 +622,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     ) {
         val trimmed = name.trim().ifBlank { "Folder" }
         viewModelScope.launch {
-            val existing = prefsRepo.stateFlow.first().drawerFolders
+            val existing = prefsRepo.current().drawerFolders
             val cleaned = existing.map { folder ->
                 folder.copy(packageNames = folder.packageNames.filterNot { it in initialPackages })
             }
@@ -555,7 +639,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun setDrawerFolderColor(folderId: String, colorArgb: Long?) {
         viewModelScope.launch {
-            val existing = prefsRepo.stateFlow.first().drawerFolders
+            val existing = prefsRepo.current().drawerFolders
             val updated = existing.map { if (it.id == folderId) it.copy(customColor = colorArgb) else it }
             prefsRepo.saveDrawerFolders(updated)
         }
@@ -568,7 +652,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     ) {
         val trimmed = name.trim().ifBlank { "Folder" }
         viewModelScope.launch {
-            val persisted = prefsRepo.stateFlow.first()
+            val persisted = prefsRepo.current()
             val occupied = persisted.homeShortcuts.map { it.col to it.row } +
                 persisted.homeFolders.map { it.col to it.row }
             val (col, row) = nextHomeTilePosition(occupied)
@@ -588,7 +672,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun updateHomeFolder(folder: HomeFolderItem) {
         viewModelScope.launch {
             val clamped = folder.clamped()
-            val existing = prefsRepo.stateFlow.first().homeFolders
+            val existing = prefsRepo.current().homeFolders
             prefsRepo.saveHomeFolders(existing.map { if (it.id == clamped.id) clamped else it })
         }
     }
@@ -597,7 +681,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val trimmed = newName.trim()
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
-            val existing = prefsRepo.stateFlow.first().homeFolders
+            val existing = prefsRepo.current().homeFolders
             prefsRepo.saveHomeFolders(existing.map { if (it.id == folderId) it.copy(name = trimmed) else it })
             showStatus("Renamed folder to \"$trimmed\"")
         }
@@ -605,14 +689,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun setHomeFolderColor(folderId: String, colorArgb: Long?) {
         viewModelScope.launch {
-            val existing = prefsRepo.stateFlow.first().homeFolders
+            val existing = prefsRepo.current().homeFolders
             prefsRepo.saveHomeFolders(existing.map { if (it.id == folderId) it.copy(customColor = colorArgb) else it })
         }
     }
 
     fun deleteHomeFolder(folderId: String) {
         viewModelScope.launch {
-            val existing = prefsRepo.stateFlow.first().homeFolders
+            val existing = prefsRepo.current().homeFolders
             prefsRepo.saveHomeFolders(existing.filterNot { it.id == folderId })
             showStatus("Removed folder from Home")
         }
@@ -620,7 +704,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun addAppToHomeFolder(folderId: String, packageName: String) {
         viewModelScope.launch {
-            val existing = prefsRepo.stateFlow.first().homeFolders
+            val existing = prefsRepo.current().homeFolders
             val target = existing.firstOrNull { it.id == folderId } ?: return@launch
             val updated = existing.map { folder ->
                 if (folder.id == folderId && packageName !in folder.packageNames) {
@@ -636,7 +720,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun removeAppFromHomeFolder(folderId: String, packageName: String) {
         viewModelScope.launch {
-            val existing = prefsRepo.stateFlow.first().homeFolders
+            val existing = prefsRepo.current().homeFolders
             val updated = existing.map { folder ->
                 if (folder.id == folderId) {
                     folder.copy(packageNames = folder.packageNames.filterNot { it == packageName })
@@ -651,7 +735,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun reorderHomeFolderApp(folderId: String, fromPackage: String, toPackage: String) {
         if (fromPackage == toPackage) return
         viewModelScope.launch {
-            val existing = prefsRepo.stateFlow.first().homeFolders
+            val existing = prefsRepo.current().homeFolders
             prefsRepo.saveHomeFolders(
                 existing.map { if (it.id == folderId) it.withMovedPackage(fromPackage, toPackage) else it }
             )
@@ -660,7 +744,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun sortHomeFolderApps(folderId: String, descending: Boolean = false) {
         viewModelScope.launch {
-            val existing = prefsRepo.stateFlow.first().homeFolders
+            val existing = prefsRepo.current().homeFolders
             val target = existing.firstOrNull { it.id == folderId } ?: return@launch
             val labelsByPkg = uiState.value.allApps.associate { it.packageName to it.label }
             prefsRepo.saveHomeFolders(
@@ -695,7 +779,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val trimmed = newName.trim()
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
-            val existing = prefsRepo.stateFlow.first().drawerFolders
+            val existing = prefsRepo.current().drawerFolders
             val updated = existing.map { if (it.id == folderId) it.copy(name = trimmed) else it }
             prefsRepo.saveDrawerFolders(updated)
             showStatus("Renamed folder to \"$trimmed\"")
@@ -704,7 +788,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun deleteFolder(folderId: String) {
         viewModelScope.launch {
-            val persisted = prefsRepo.stateFlow.first()
+            val persisted = prefsRepo.current()
             val updatedFolders = persisted.drawerFolders.filterNot { it.id == folderId }
             prefsRepo.saveDrawerFolders(updatedFolders)
             val folderKey = "${DrawerFolder.FOLDER_KEY_PREFIX}$folderId"
@@ -718,7 +802,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun addAppToFolder(folderId: String, packageName: String) {
         viewModelScope.launch {
-            val persisted = prefsRepo.stateFlow.first()
+            val persisted = prefsRepo.current()
             val targetFolder = persisted.drawerFolders.firstOrNull { it.id == folderId } ?: return@launch
             val updated = persisted.drawerFolders.map { folder ->
                 val withoutPkg = folder.packageNames.filterNot { it == packageName }
@@ -740,7 +824,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun removeAppFromFolder(folderId: String, packageName: String) {
         viewModelScope.launch {
-            val existing = prefsRepo.stateFlow.first().drawerFolders
+            val existing = prefsRepo.current().drawerFolders
             val updated = existing.map { folder ->
                 if (folder.id == folderId) {
                     folder.copy(packageNames = folder.packageNames.filterNot { it == packageName })
@@ -756,7 +840,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun reorderFolderApp(folderId: String, fromPackage: String, toPackage: String) {
         if (fromPackage == toPackage) return
         viewModelScope.launch {
-            val existing = prefsRepo.stateFlow.first().drawerFolders
+            val existing = prefsRepo.current().drawerFolders
             val updated = existing.map { folder ->
                 if (folder.id == folderId) folder.withMovedPackage(fromPackage, toPackage) else folder
             }
@@ -766,7 +850,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun sortFolderApps(folderId: String, descending: Boolean = false) {
         viewModelScope.launch {
-            val existing = prefsRepo.stateFlow.first().drawerFolders
+            val existing = prefsRepo.current().drawerFolders
             val target = existing.firstOrNull { it.id == folderId } ?: return@launch
             val labelsByPkg = rawApps.value.associate { it.packageName to it.label }
             val updated = existing.map { folder ->
@@ -784,7 +868,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun moveFolderToCategory(folderId: String, category: AppCategory) {
         viewModelScope.launch {
-            val existing = prefsRepo.stateFlow.first().drawerFolders
+            val existing = prefsRepo.current().drawerFolders
             val folder = existing.firstOrNull { it.id == folderId } ?: return@launch
             val updated = existing.map {
                 if (it.id == folderId) it.copy(categoryId = category.id) else it
@@ -803,7 +887,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun enableCustomOrderForCategoryId(categoryId: String) {
         viewModelScope.launch {
-            val persisted = prefsRepo.stateFlow.first()
+            val persisted = prefsRepo.current()
             if (persisted.customCategoryOrder.containsKey(categoryId)) return@launch
             val currentKeys = uiState.value.drawerEntriesByCategoryId[categoryId]
                 .orEmpty()
@@ -820,7 +904,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun reorderCategoryEntryById(categoryId: String, fromKey: String, toKey: String) {
         if (fromKey == toKey) return
         viewModelScope.launch {
-            val persisted = prefsRepo.stateFlow.first()
+            val persisted = prefsRepo.current()
             val currentKeys = uiState.value.drawerEntriesByCategoryId[categoryId]
                 .orEmpty()
                 .map { it.orderKey }
@@ -841,7 +925,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun resetCategoryToAutoSortById(categoryId: String) {
         viewModelScope.launch {
-            val persisted = prefsRepo.stateFlow.first()
+            val persisted = prefsRepo.current()
             val updated = persisted.customCategoryOrder - categoryId
             prefsRepo.saveCustomCategoryOrder(updated)
             val label = uiState.value.settings.allDrawerCategories
@@ -959,7 +1043,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun removeCustomCategory(categoryId: String) {
         viewModelScope.launch {
-            val persisted = prefsRepo.stateFlow.first()
+            val persisted = prefsRepo.current()
             prefsRepo.updateSettings { current ->
                 current.copy(
                     customCategories = current.customCategories.filterNot { it.id == categoryId },
@@ -1117,7 +1201,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val state = prefsRepo.stateFlow.first()
+                    val state = prefsRepo.current()
                     val resolver = getApplication<Application>().contentResolver
                     resolver.openOutputStream(uri)?.use { out ->
                         LauncherBackupManager.exportBackup(state, out, format)
@@ -1142,7 +1226,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val context = getApplication<Application>()
-                    val state = prefsRepo.stateFlow.first()
+                    val state = prefsRepo.current()
                     val installed = rawApps.value.map { it.packageName }.toSet()
                     context.contentResolver.openInputStream(uri)?.use { input ->
                         LauncherBackupManager.importBackup(context, state, installed, input)

@@ -12,6 +12,7 @@ import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.util.LruCache
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.PathParser
@@ -34,25 +35,66 @@ object AdaptiveIconRenderer {
             "C 91 815 46 737 63 659 C 72 619 65 577 43 543 C 0 475 16 386 79 338 " +
             "C 111 313 132 276 138 236 C 148 157 218 99 297 102 C 338 103 378 89 408 62 Z"
 
-    private val cache = LruCache<String, ImageBitmap>(256)
+    // Rendered icon sizes are snapped to these buckets so tiny previews (folder 2x2 grids)
+    // do not allocate full-size bitmaps while normal grids still share one entry.
+    private val SIZE_BUCKETS_PX = intArrayOf(48, 72, 96, 128, 160, 192)
+
+    /** Returns the smallest bucket that covers [rawPx], capped at the largest bucket. */
+    fun bucketSizePx(rawPx: Int): Int {
+        for (bucket in SIZE_BUCKETS_PX) {
+            if (rawPx <= bucket) return bucket
+        }
+        return SIZE_BUCKETS_PX.last()
+    }
+
+    // Byte-based budget: 1/8 of the heap, clamped to 8..48 MB.
+    private val cacheBudgetBytes: Int = run {
+        val eighthOfHeap = Runtime.getRuntime().maxMemory() / 8L
+        eighthOfHeap.coerceIn(8L * 1024 * 1024, 48L * 1024 * 1024).toInt()
+    }
+
+    private val cache = object : LruCache<String, ImageBitmap>(cacheBudgetBytes) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            (value.width * value.height * 4).coerceAtLeast(1)
+    }
+
+    // Bumped when a package is updated so composables re-render and stale entries never match.
+    private val packageGenerations = mutableStateMapOf<String, Int>()
+
+    /** Snapshot-observable generation for [packageName]; read it in composition to key icon loads. */
+    fun generationOf(packageName: String): Int = packageGenerations[packageName] ?: 0
+
+    /** Drops every cached bitmap for [packageName] after an install, update, or removal. */
+    fun invalidatePackage(packageName: String) {
+        val prefix = "$packageName/"
+        cache.snapshot().keys
+            .filter { it.startsWith(prefix) }
+            .forEach { cache.remove(it) }
+        packageGenerations[packageName] = generationOf(packageName) + 1
+    }
 
     fun clearCache() {
         cache.evictAll()
     }
 
+    private fun cacheKey(cacheId: String, config: IconAppearanceConfig, sizePx: Int, generation: Int): String =
+        "$cacheId#$generation:${config.cacheKey}:$sizePx"
+
     fun getCached(
         cacheId: String,
         config: IconAppearanceConfig,
-        sizePx: Int = 192
-    ): ImageBitmap? = cache.get("$cacheId:${config.cacheKey}:$sizePx")
+        sizePx: Int = 192,
+        generation: Int = 0
+    ): ImageBitmap? = cache.get(cacheKey(cacheId, config, sizePx, generation))
 
     fun render(
         cacheId: String,
         drawable: Drawable?,
         config: IconAppearanceConfig,
-        sizePx: Int = 192
+        sizePx: Int = 192,
+        generation: Int = 0
     ): ImageBitmap {
-        val key = "$cacheId:${config.cacheKey}:$sizePx"
+        val key = cacheKey(cacheId, config, sizePx, generation)
         cache.get(key)?.let { return it }
 
         val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)

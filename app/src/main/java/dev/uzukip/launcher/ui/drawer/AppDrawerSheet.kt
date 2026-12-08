@@ -85,6 +85,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -96,6 +97,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -138,6 +140,7 @@ import dev.uzukip.launcher.model.LauncherSettings
 import dev.uzukip.launcher.model.SurfaceStyle
 import dev.uzukip.launcher.platform.NotificationBadgeStore
 import dev.uzukip.launcher.ui.LauncherUiState
+import dev.uzukip.launcher.ui.computeSearchResults
 import dev.uzukip.launcher.ui.components.AppActionDialog
 import dev.uzukip.launcher.ui.components.verticalScrollEdgeShadows
 import dev.uzukip.launcher.ui.icons.AdaptiveAppIcon
@@ -197,9 +200,10 @@ fun AppDrawerSheet(
     onOpenHiddenVault: () -> Unit,
     onOpenSettings: () -> Unit,
     onHapticFeedback: () -> Unit,
-    scrimAlphaMultiplier: Float = 1f,
-    contentAlpha: Float = 1f,
-    contentTranslationY: Float = 0f,
+    // Lambdas so continuous open/close progress is read in the draw/layer phase, not composition.
+    scrimAlphaMultiplier: () -> Float = { 1f },
+    contentAlpha: () -> Float = { 1f },
+    contentTranslationY: () -> Float = { 0f },
     contentScale: Float = 1f,
     modifier: Modifier = Modifier
 ) {
@@ -225,7 +229,24 @@ fun AppDrawerSheet(
     val coroutineScope = rememberCoroutineScope()
     var searchExpanded by remember { mutableStateOf(uiState.focusSearchOnOpen || uiState.searchQuery.isNotBlank()) }
     val searching = searchExpanded || uiState.searchQuery.isNotBlank()
-    val searchResults = if (uiState.searchQuery.isNotBlank()) uiState.searchResults else emptyList()
+    // Memoized so unrelated recompositions (drag frames, dialogs, badges) never re-filter or re-sort.
+    val searchResultEntries: List<DrawerGridEntry> = remember(
+        uiState.searchQuery,
+        uiState.allApps,
+        uiState.hiddenApps,
+        uiState.settings
+    ) {
+        if (uiState.searchQuery.isBlank()) {
+            emptyList()
+        } else {
+            computeSearchResults(
+                query = uiState.searchQuery,
+                allApps = uiState.allApps,
+                hiddenApps = uiState.hiddenApps,
+                categories = uiState.settings.allDrawerCategories
+            ).map { DrawerGridEntry.AppEntry(it) }
+        }
+    }
     val focusManager = LocalFocusManager.current
     val selectCategoryId by rememberUpdatedState(onSelectCategoryId)
     val closeDrawer by rememberUpdatedState(onClose)
@@ -290,7 +311,7 @@ fun AppDrawerSheet(
     val closePullThresholdPx = with(density) { 64.dp.toPx() }
     val instantClosePullPx = with(density) { 128.dp.toPx() }
     var pullDownPx by remember { mutableFloatStateOf(0f) }
-    val animatedPullOffset by animateFloatAsState(
+    val animatedPullOffsetState = animateFloatAsState(
         targetValue = (pullDownPx * 0.45f).coerceIn(0f, 160f),
         animationSpec = spring(stiffness = Spring.StiffnessMedium, dampingRatio = Spring.DampingRatioNoBouncy),
         label = "drawerPullDown"
@@ -423,7 +444,7 @@ fun AppDrawerSheet(
         Box(contentModifier) {
             if (searching) {
                 val resultsToShow = if (uiState.searchQuery.isNotBlank()) {
-                    searchResults.map { DrawerGridEntry.AppEntry(it) }
+                    searchResultEntries
                 } else if (showCategoryBar) {
                     val activeCategory = categories[categoryIndexForPage(pagerState.currentPage)]
                     uiState.drawerEntriesByCategoryId[activeCategory.id].orEmpty()
@@ -586,23 +607,26 @@ fun AppDrawerSheet(
         }
     }
 
-    val pullFraction = (animatedPullOffset / 160f).coerceIn(0f, 1f)
-    val effectiveScrimAlpha = (scrimAlphaMultiplier * (1f - pullFraction * 0.45f)).coerceIn(0f, 1f)
 
     Box(modifier = modifier.fillMaxSize()) {
         // Full-screen scrim fades smoothly edge-to-edge without any hard translating box border.
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(drawerScrimColor.copy(alpha = drawerScrimColor.alpha * effectiveScrimAlpha))
+                .drawBehind {
+                    val pullFraction = (animatedPullOffsetState.value / 160f).coerceIn(0f, 1f)
+                    val effectiveScrimAlpha =
+                        (scrimAlphaMultiplier() * (1f - pullFraction * 0.45f)).coerceIn(0f, 1f)
+                    drawRect(drawerScrimColor.copy(alpha = drawerScrimColor.alpha * effectiveScrimAlpha))
+                }
         )
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    alpha = contentAlpha
-                    translationY = contentTranslationY + animatedPullOffset
+                    alpha = contentAlpha()
+                    translationY = contentTranslationY() + animatedPullOffsetState.value
                     scaleX = contentScale
                     scaleY = contentScale
                 }
@@ -1608,17 +1632,25 @@ private fun CategoryTabs(
         val tabCount = categories.size.coerceAtLeast(1)
         val tabWidth = maxWidth / tabCount
         val tabWidthPx = with(density) { tabWidth.toPx() }
-        val modCurrent = ((pagerState.currentPage % tabCount) + tabCount) % tabCount
-        val rawActive = modCurrent + pagerState.currentPageOffsetFraction
-        val activePage = rawActive.coerceIn(0f, (tabCount - 1).toFloat())
-        val visualSelectedIndex = (((pagerState.currentPage + pagerState.currentPageOffsetFraction.roundToInt()) % tabCount) + tabCount) % tabCount
+        // Recomposes tabs only when the rounded selected index changes, not every swipe frame.
+        val visualSelectedIndex by remember(pagerState, tabCount) {
+            derivedStateOf {
+                (((pagerState.currentPage + pagerState.currentPageOffsetFraction.roundToInt()) % tabCount) + tabCount) % tabCount
+            }
+        }
 
-        // Single live-tracked sliding pill indicator (zero lag during swipes)
+        // Single live-tracked sliding pill indicator (zero lag during swipes). The pager offset
+        // is read inside the layer block so swipes only invalidate the layer, not composition.
         Box(
             modifier = Modifier
                 .width(tabWidth)
                 .height(tabHeight)
-                .graphicsLayer { translationX = activePage * tabWidthPx }
+                .graphicsLayer {
+                    val modCurrent = ((pagerState.currentPage % tabCount) + tabCount) % tabCount
+                    val rawActive = modCurrent + pagerState.currentPageOffsetFraction
+                    val activePage = rawActive.coerceIn(0f, (tabCount - 1).toFloat())
+                    translationX = activePage * tabWidthPx
+                }
                 .then(indicatorModifier)
         )
 
@@ -1686,7 +1718,11 @@ private fun CategorySideRail(
     val scheme = MaterialTheme.colorScheme
     val pillShape = RoundedCornerShape(18.dp)
     val tabCount = categories.size.coerceAtLeast(1)
-    val visualSelectedIndex = (((pagerState.currentPage + pagerState.currentPageOffsetFraction.roundToInt()) % tabCount) + tabCount) % tabCount
+    val visualSelectedIndex by remember(pagerState, tabCount) {
+        derivedStateOf {
+            (((pagerState.currentPage + pagerState.currentPageOffsetFraction.roundToInt()) % tabCount) + tabCount) % tabCount
+        }
+    }
     val railWidth = if (showLabels) 62.dp else 48.dp
     val railScrollState = rememberScrollState()
 

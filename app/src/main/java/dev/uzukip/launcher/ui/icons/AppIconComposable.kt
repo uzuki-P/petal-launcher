@@ -55,16 +55,19 @@ fun AdaptiveAppIcon(
 ) {
     val customIcon = app.customIcon
     val rawPx = with(LocalDensity.current) { size.roundToPx() }
-    val sizePx = if (rawPx <= 144) 128 else 192
-    val cached = remember(app.componentKey, appearance.cacheKey, sizePx, customIcon) {
+    val sizePx = AdaptiveIconRenderer.bucketSizePx(rawPx)
+    val generation = AdaptiveIconRenderer.generationOf(app.packageName)
+    val cached = remember(app.componentKey, appearance.cacheKey, sizePx, customIcon, generation) {
         if (customIcon != null) null
-        else AdaptiveIconRenderer.getCached(app.componentKey, appearance, sizePx)
+        else AdaptiveIconRenderer.getCached(app.componentKey, appearance, sizePx, generation)
     }
-    val bitmapState = produceState<ImageBitmap?>(
+    val bitmapState = produceState(
         initialValue = cached,
-        key1 = app.componentKey,
-        key2 = appearance.cacheKey,
-        key3 = Pair(sizePx, customIcon?.cacheKey)
+        app.componentKey,
+        appearance.cacheKey,
+        sizePx,
+        customIcon?.cacheKey,
+        generation
     ) {
         if (customIcon != null) {
             value = null
@@ -76,12 +79,13 @@ fun AdaptiveAppIcon(
         }
         value = withContext(Dispatchers.IO) {
             runCatching {
-                AdaptiveIconRenderer.getCached(app.componentKey, appearance, sizePx)
+                AdaptiveIconRenderer.getCached(app.componentKey, appearance, sizePx, generation)
                     ?: AdaptiveIconRenderer.render(
                         cacheId = app.componentKey,
                         drawable = appRepository.loadAppDrawable(app),
                         config = appearance,
-                        sizePx = sizePx
+                        sizePx = sizePx,
+                        generation = generation
                     )
             }.onFailure { err ->
                 CrashLogStore.log("Icons", "Failed to render icon for ${app.componentKey}", err)

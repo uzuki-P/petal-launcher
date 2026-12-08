@@ -15,9 +15,17 @@ import dev.uzukip.launcher.model.HomeFolderItem
 import dev.uzukip.launcher.model.HomeShortcutItem
 import dev.uzukip.launcher.model.HomeWidgetItem
 import dev.uzukip.launcher.model.LauncherSettings
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -69,48 +77,102 @@ class LauncherPreferencesRepository(private val context: Context) {
         val DOCK_SEEDED = stringPreferencesKey("dock_seeded")
     }
 
-    val stateFlow: Flow<PersistedLauncherState> = context.launcherDataStore.data.map { prefs ->
-        val settings = prefs[Keys.SETTINGS]?.let { raw ->
+    /**
+     * Decoded launcher state shared by every repository instance in the process. JSON is
+     * decoded on [Dispatchers.Default], unchanged keys reuse their previous decoded value,
+     * and late collectors get the latest value without re-running the decode.
+     */
+    val stateFlow: SharedFlow<PersistedLauncherState> = sharedStateFlow(context.applicationContext)
+
+    private fun sharedStateFlow(appContext: Context): SharedFlow<PersistedLauncherState> {
+        sharedFlow?.let { return it }
+        synchronized(sharedFlowLock) {
+            sharedFlow?.let { return it }
+            val flow = appContext.launcherDataStore.data
+                .map { prefs -> decodeState(prefs, sharedMemo) }
+                .flowOn(Dispatchers.Default)
+                .distinctUntilChanged()
+                .shareIn(sharedScope, SharingStarted.Eagerly, replay = 1)
+            sharedFlow = flow
+            return flow
+        }
+    }
+
+    /**
+     * Freshest committed state for read-modify-write callers. Reads DataStore directly so a
+     * write that just finished is always visible, and reuses memoized decodes off the main thread.
+     */
+    suspend fun current(): PersistedLauncherState {
+        val prefs = context.launcherDataStore.data.first()
+        return withContext(Dispatchers.Default) { decodeState(prefs, sharedMemo) }
+    }
+
+    /** Remembers the last raw JSON string and decoded value per key. */
+    private class DecodeMemo {
+        private val entries = HashMap<String, Pair<String?, Any?>>()
+
+        @Synchronized
+        @Suppress("UNCHECKED_CAST")
+        fun <T> decode(key: String, raw: String?, decoder: (String) -> T?): T? {
+            val previous = entries[key]
+            if (previous != null && previous.first == raw) return previous.second as T?
+            val value = raw?.let(decoder)
+            entries[key] = raw to value
+            return value
+        }
+    }
+
+    private companion object {
+        private val sharedScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        private val sharedFlowLock = Any()
+        private val sharedMemo = DecodeMemo()
+
+        @Volatile
+        private var sharedFlow: SharedFlow<PersistedLauncherState>? = null
+    }
+
+    private fun decodeState(prefs: Preferences, memo: DecodeMemo): PersistedLauncherState {
+        val settings = memo.decode(Keys.SETTINGS.name, prefs[Keys.SETTINGS]) { raw ->
             runCatching { json.decodeFromString<LauncherSettings>(raw) }.getOrNull()
         } ?: LauncherSettings()
 
-        val dockPages = prefs[Keys.DOCK_PAGES]?.let { raw ->
+        val dockPages = memo.decode(Keys.DOCK_PAGES.name, prefs[Keys.DOCK_PAGES]) { raw ->
             runCatching { json.decodeFromString<List<DockPage>>(raw) }.getOrNull()
         }?.takeIf { it.isNotEmpty() } ?: listOf(DockPage(), DockPage())
 
-        val homeWidgets = prefs[Keys.HOME_WIDGETS]?.let { raw ->
-            runCatching { json.decodeFromString<List<HomeWidgetItem>>(raw) }.getOrNull()
-        }?.map { it.clamped() } ?: emptyList()
+        val homeWidgets = memo.decode(Keys.HOME_WIDGETS.name, prefs[Keys.HOME_WIDGETS]) { raw ->
+            runCatching { json.decodeFromString<List<HomeWidgetItem>>(raw).map { it.clamped() } }.getOrNull()
+        } ?: emptyList()
 
-        val homeShortcuts = prefs[Keys.HOME_SHORTCUTS]?.let { raw ->
-            runCatching { json.decodeFromString<List<HomeShortcutItem>>(raw) }.getOrNull()
-        }?.map { it.clamped() } ?: emptyList()
+        val homeShortcuts = memo.decode(Keys.HOME_SHORTCUTS.name, prefs[Keys.HOME_SHORTCUTS]) { raw ->
+            runCatching { json.decodeFromString<List<HomeShortcutItem>>(raw).map { it.clamped() } }.getOrNull()
+        } ?: emptyList()
 
-        val homeFolders = prefs[Keys.HOME_FOLDERS]?.let { raw ->
-            runCatching { json.decodeFromString<List<HomeFolderItem>>(raw) }.getOrNull()
-        }?.map { it.clamped() } ?: emptyList()
+        val homeFolders = memo.decode(Keys.HOME_FOLDERS.name, prefs[Keys.HOME_FOLDERS]) { raw ->
+            runCatching { json.decodeFromString<List<HomeFolderItem>>(raw).map { it.clamped() } }.getOrNull()
+        } ?: emptyList()
 
-        val drawerFolders = prefs[Keys.DRAWER_FOLDERS]?.let { raw ->
+        val drawerFolders = memo.decode(Keys.DRAWER_FOLDERS.name, prefs[Keys.DRAWER_FOLDERS]) { raw ->
             runCatching { json.decodeFromString<List<DrawerFolder>>(raw) }.getOrNull()
         } ?: emptyList()
 
-        val customCategoryOrder = prefs[Keys.CUSTOM_CATEGORY_ORDER]?.let { raw ->
+        val customCategoryOrder = memo.decode(Keys.CUSTOM_CATEGORY_ORDER.name, prefs[Keys.CUSTOM_CATEGORY_ORDER]) { raw ->
             runCatching { json.decodeFromString<Map<String, List<String>>>(raw) }.getOrNull()
         } ?: emptyMap()
 
-        val overrides = prefs[Keys.CATEGORY_OVERRIDES]?.let { raw ->
+        val overrides = memo.decode(Keys.CATEGORY_OVERRIDES.name, prefs[Keys.CATEGORY_OVERRIDES]) { raw ->
             runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrNull()
         } ?: emptyMap()
 
-        val appLabelOverrides = prefs[Keys.APP_LABEL_OVERRIDES]?.let { raw ->
+        val appLabelOverrides = memo.decode(Keys.APP_LABEL_OVERRIDES.name, prefs[Keys.APP_LABEL_OVERRIDES]) { raw ->
             runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrNull()
         } ?: emptyMap()
 
-        val appIconOverrides = prefs[Keys.APP_ICON_OVERRIDES]?.let { raw ->
+        val appIconOverrides = memo.decode(Keys.APP_ICON_OVERRIDES.name, prefs[Keys.APP_ICON_OVERRIDES]) { raw ->
             runCatching { json.decodeFromString<Map<String, CustomIconOverride>>(raw) }.getOrNull()
         } ?: emptyMap()
 
-        PersistedLauncherState(
+        return PersistedLauncherState(
             settings = settings,
             dockPages = dockPages,
             homeWidgets = homeWidgets,
@@ -133,7 +195,11 @@ class LauncherPreferencesRepository(private val context: Context) {
             val current = prefs[Keys.SETTINGS]?.let { raw ->
                 runCatching { json.decodeFromString<LauncherSettings>(raw) }.getOrNull()
             } ?: LauncherSettings()
-            prefs[Keys.SETTINGS] = json.encodeToString(transform(current))
+            val updated = transform(current)
+            // Leaving prefs untouched lets DataStore skip the disk write and the re-emit.
+            if (updated != current || prefs[Keys.SETTINGS] == null) {
+                prefs[Keys.SETTINGS] = json.encodeToString(updated)
+            }
         }
     }
 
@@ -256,7 +322,7 @@ class LauncherPreferencesRepository(private val context: Context) {
     }
 
     suspend fun verifyVaultKey(rawKey: String): Boolean {
-        val current = stateFlow.first()
+        val current = current()
         return SecurityHelper.verifyKey(rawKey, current.vaultKeySalt, current.vaultKeyHash)
     }
 

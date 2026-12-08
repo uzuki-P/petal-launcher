@@ -34,16 +34,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -60,6 +61,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import dev.uzukip.launcher.data.LauncherPreferencesRepository
 import dev.uzukip.launcher.diagnostics.CrashLogStore
+import dev.uzukip.launcher.ui.icons.AdaptiveIconRenderer
 import dev.uzukip.launcher.model.AppInfo
 import dev.uzukip.launcher.model.GestureAction
 import dev.uzukip.launcher.model.HomeWidgetItem
@@ -112,6 +114,9 @@ class MainActivity : FragmentActivity() {
 
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            intent.data?.schemeSpecificPart?.let { pkg ->
+                AdaptiveIconRenderer.invalidatePackage(pkg)
+            }
             viewModel.refreshApps()
         }
     }
@@ -440,6 +445,19 @@ class MainActivity : FragmentActivity() {
         }
         var isDraggingDrawer by remember { mutableStateOf(false) }
         var pendingReleaseVelocity by remember { mutableFloatStateOf(0f) }
+        // Finger-driven progress is written to plain float state while dragging so each drag
+        // delta avoids launching a coroutine and acquiring the Animatable mutex.
+        val dragProgress = remember { mutableFloatStateOf(0f) }
+        val isDraggingState = rememberUpdatedState(isDraggingDrawer)
+        val currentDrawerProgress: () -> Float = remember(drawerProgress) {
+            {
+                val raw = if (isDraggingState.value) dragProgress.floatValue else drawerProgress.value
+                raw.coerceIn(0f, 1f)
+            }
+        }
+        val drawerLayerVisible by remember(currentDrawerProgress) {
+            derivedStateOf { currentDrawerProgress() > 0.001f }
+        }
 
         LaunchedEffect(activeOverlay) {
             if (activeOverlay == LauncherOverlay.DRAWER) {
@@ -461,22 +479,22 @@ class MainActivity : FragmentActivity() {
             }
         }
 
-        val p = drawerProgress.value.coerceIn(0f, 1f)
         val otherOverlayActive = activeOverlay == LauncherOverlay.SETTINGS ||
             activeOverlay == LauncherOverlay.HIDDEN_VAULT
-        val otherOverlayHomeAlpha by animateFloatAsState(
+        val otherOverlayHomeAlpha = animateFloatAsState(
             targetValue = if (otherOverlayActive) 0f else 1f,
             animationSpec = tween(durationMillis = 140),
             label = "otherOverlayHomeAlpha"
         )
-        val homeAlpha = (otherOverlayHomeAlpha * (1f - p)).coerceIn(0f, 1f)
-        val homeTranslationY = -p * with(density) { 28.dp.toPx() }
+        val homeTravelPx = with(density) { 28.dp.toPx() }
+        val drawerContentTravelPx = with(density) { 96.dp.toPx() }
         val homeModifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                translationY = homeTranslationY
+                val p = currentDrawerProgress()
+                translationY = -p * homeTravelPx
+                alpha = (otherOverlayHomeAlpha.value * (1f - p)).coerceIn(0f, 1f)
             }
-            .alpha(homeAlpha)
 
         Box(
             Modifier
@@ -545,17 +563,24 @@ class MainActivity : FragmentActivity() {
                 onOpenDefaultLauncherSettings = appRepository::openDefaultLauncherSettings,
                 onHapticFeedback = triggerHaptic,
                 onDrawerDragStart = {
+                    dragProgress.floatValue = drawerProgress.value
                     isDraggingDrawer = true
                     pendingReleaseVelocity = 0f
+                    if (drawerProgress.isRunning) {
+                        coroutineScope.launch { drawerProgress.stop() }
+                    }
                     editingWidgetId = null
                     viewModel.prepareDrawerForDrag()
                 },
                 onDrawerDragProgress = { progress ->
-                    coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                        drawerProgress.snapTo(progress)
-                    }
+                    dragProgress.floatValue = progress
                 },
                 onDrawerDragEnd = { shouldOpen, velocityY ->
+                    // Hand the finger position back to the Animatable before any settle animation.
+                    val releasedAt = dragProgress.floatValue
+                    coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        drawerProgress.snapTo(releasedAt)
+                    }
                     isDraggingDrawer = false
                     if (shouldOpen) {
                         pendingReleaseVelocity = velocityY
@@ -573,9 +598,8 @@ class MainActivity : FragmentActivity() {
                 modifier = homeModifier
             )
 
-            val showDrawerLayer = activeOverlay == LauncherOverlay.DRAWER || p > 0.001f
+            val showDrawerLayer = activeOverlay == LauncherOverlay.DRAWER || drawerLayerVisible
             if (showDrawerLayer) {
-                val drawerContentTranslationY = (1f - p) * with(density) { 96.dp.toPx() }
                 val drawerContainerModifier = Modifier
                     .fillMaxSize()
                     .zIndex(1f)
@@ -642,9 +666,9 @@ class MainActivity : FragmentActivity() {
                         onOpenHiddenVault = ::openVault,
                         onOpenSettings = viewModel::openSettings,
                         onHapticFeedback = triggerHaptic,
-                        scrimAlphaMultiplier = p,
-                        contentAlpha = p,
-                        contentTranslationY = drawerContentTranslationY,
+                        scrimAlphaMultiplier = currentDrawerProgress,
+                        contentAlpha = currentDrawerProgress,
+                        contentTranslationY = { (1f - currentDrawerProgress()) * drawerContentTravelPx },
                         modifier = Modifier.fillMaxSize()
                     )
                 }

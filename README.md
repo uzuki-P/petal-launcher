@@ -1,6 +1,14 @@
 # Petal Launcher
 
+[![Build Android APK](https://github.com/uzuki-P/petal-launcher/actions/workflows/build-apk.yml/badge.svg)](https://github.com/uzuki-P/petal-launcher/actions/workflows/build-apk.yml)
+[![Latest Release](https://img.shields.io/github/v/release/uzuki-P/petal-launcher?label=release)](https://github.com/uzuki-P/petal-launcher/releases/latest)
+
 A clean, modern Android home screen launcher inspired by Smart Launcher 6, built with Jetpack Compose and Material 3 Expressive for one-handed ergonomics.
+
+## Download
+
+- **GitHub Releases**: Download the latest signed APK from [Releases](https://github.com/uzuki-P/petal-launcher/releases/latest).
+- **CI Builds (main branch)**: Download the latest automated APK artifact from [GitHub Actions (Build Android APK)](https://github.com/uzuki-P/petal-launcher/actions/workflows/build-apk.yml).
 
 ## Screenshots
 
