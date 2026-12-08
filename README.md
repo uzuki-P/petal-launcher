@@ -63,6 +63,11 @@ just stage-apk      # Build release APK and stage into _apk/
 just build-apk      # Build, stage, and share the release APK
 ```
 
+## Documentation
+
+- [Benchmark & Test Methodology](docs/BENCHMARK.md) (Petal Launcher vs Smart Launcher 6.6 on Android 15)
+- [Smart Launcher Feature Parity Tracker](docs/FEATURE_PARITY.md)
+
 ## License
 
 This project is licensed under the GNU General Public License v3.0 (GPL-3.0). See [LICENSE](LICENSE) for details.
