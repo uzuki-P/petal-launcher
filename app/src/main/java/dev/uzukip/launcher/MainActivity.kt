@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import android.os.PowerManager
 import android.os.Bundle
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -70,6 +71,7 @@ import dev.uzukip.launcher.model.LauncherOverlay
 import dev.uzukip.launcher.model.StatusBarIconStyle
 import dev.uzukip.launcher.platform.AndroidHaptics
 import dev.uzukip.launcher.platform.MatchSystemBarsToTheme
+import dev.uzukip.launcher.platform.applyRefreshRate
 import dev.uzukip.launcher.platform.NotificationBadgeStore
 import dev.uzukip.launcher.platform.supportsWallpaperColors
 import dev.uzukip.launcher.platform.wallpaperColorScheme
@@ -123,12 +125,33 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private val powerStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val s = viewModel.uiState.value.settings
+            applyRefreshRate(this@MainActivity, s.refreshRateMode, s.capRefreshRateOnLowBattery)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashLogStore.log("MainActivity", "onCreate savedState=${savedInstanceState != null}")
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+        val initialSettings = viewModel.uiState.value.settings
+        applyRefreshRate(this, initialSettings.refreshRateMode, initialSettings.capRefreshRateOnLowBattery)
+        ContextCompat.registerReceiver(
+            this,
+            powerStateReceiver,
+            IntentFilter().apply {
+                addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+                addAction(Intent.ACTION_BATTERY_LOW)
+                addAction(Intent.ACTION_BATTERY_OKAY)
+                addAction(Intent.ACTION_POWER_CONNECTED)
+                addAction(Intent.ACTION_POWER_DISCONNECTED)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED
         )
         ContextCompat.registerReceiver(
             this,
@@ -170,7 +193,9 @@ class MainActivity : FragmentActivity() {
                 darkStatusIcons = useDarkSystemBarIcons,
                 darkNavIcons = autoDarkSystemBarIcons,
                 statusBarVisibility = uiState.settings.statusBarVisibility,
-                lockPortrait = uiState.settings.lockPortrait
+                lockPortrait = uiState.settings.lockPortrait,
+                refreshRateMode = uiState.settings.refreshRateMode,
+                capRefreshRateOnLowBattery = uiState.settings.capRefreshRateOnLowBattery
             )
 
             PetalLauncherTheme(
@@ -196,6 +221,20 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        val s = viewModel.uiState.value.settings
+        applyRefreshRate(this, s.refreshRateMode, s.capRefreshRateOnLowBattery)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            val s = viewModel.uiState.value.settings
+            applyRefreshRate(this, s.refreshRateMode, s.capRefreshRateOnLowBattery)
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         runCatching { appWidgetHost.startListening() }.onFailure { err ->
@@ -212,6 +251,7 @@ class MainActivity : FragmentActivity() {
     override fun onDestroy() {
         widgetHostViews.clear()
         runCatching { unregisterReceiver(packageReceiver) }
+        runCatching { unregisterReceiver(powerStateReceiver) }
         super.onDestroy()
     }
 

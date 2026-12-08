@@ -157,6 +157,7 @@ import dev.uzukip.launcher.model.IconShape
 import dev.uzukip.launcher.model.LauncherOverlay
 import dev.uzukip.launcher.model.LauncherSettings
 import dev.uzukip.launcher.model.SettingsRoute
+import dev.uzukip.launcher.model.RefreshRateMode
 import dev.uzukip.launcher.model.StatusBarIconStyle
 import dev.uzukip.launcher.model.StatusBarVisibility
 import dev.uzukip.launcher.model.SurfaceStyle
@@ -1031,6 +1032,22 @@ private fun GlobalAppearanceSettings(
             checked = settings.lockPortrait
         ) { locked ->
             onUpdateSettings { it.copy(lockPortrait = locked) }
+        }
+        SettingsChoiceRow(
+            title = "Refresh rate",
+            choices = RefreshRateMode.entries,
+            selected = settings.refreshRateMode,
+            label = RefreshRateMode::label,
+            onSelect = { mode -> onUpdateSettings { it.copy(refreshRateMode = mode) } }
+        )
+        SettingsToggle(
+            label = "Cap to 60 Hz on low battery",
+            subtitle = "Drops to 60 Hz in Battery Saver or at 20% and below while unplugged",
+            checked = settings.capRefreshRateOnLowBattery,
+            enabled = settings.refreshRateMode == RefreshRateMode.MAX ||
+                settings.refreshRateMode == RefreshRateMode.HZ_90
+        ) { cap ->
+            onUpdateSettings { it.copy(capRefreshRateOnLowBattery = cap) }
         }
     }
 }

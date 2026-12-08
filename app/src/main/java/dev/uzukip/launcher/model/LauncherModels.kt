@@ -330,6 +330,14 @@ enum class StatusBarIconStyle(val label: String) {
 }
 
 @Serializable
+enum class RefreshRateMode(val label: String, val targetHz: Float?) {
+    MAX("Max", null),
+    HZ_90("90 Hz", 90f),
+    HZ_60("60 Hz", 60f),
+    SYSTEM("System", 0f)
+}
+
+@Serializable
 enum class FolderDialogStyle(val label: String) {
     IMMERSIVE("Immersive"),
     CENTERED("Centered")
@@ -423,6 +431,8 @@ data class LauncherSettings(
     val statusBarVisibility: StatusBarVisibility = StatusBarVisibility.AUTO,
     val statusBarIconStyle: StatusBarIconStyle = StatusBarIconStyle.AUTO,
     val lockPortrait: Boolean = false,
+    val refreshRateMode: RefreshRateMode = RefreshRateMode.MAX,
+    val capRefreshRateOnLowBattery: Boolean = true,
     val drawerTransitionStyle: DrawerTransitionStyle = DrawerTransitionStyle.FADE,
     val showNotificationBadges: Boolean = true,
     val showNotificationCount: Boolean = false,
