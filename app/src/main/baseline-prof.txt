@@ -1,0 +1,34 @@
+# App-owned Baseline Profile for Petal Launcher hot paths:
+# cold startup, Home screen, keep-warm App Drawer, category swiping, and adaptive icon rendering.
+
+# Startup & Activity
+HSPLdev/uzukip/launcher/PetalApplication;->**(**)**
+Ldev/uzukip/launcher/PetalApplication;
+HSPLdev/uzukip/launcher/MainActivity**;->**(**)**
+Ldev/uzukip/launcher/MainActivity**;
+
+# Core ViewModel, repositories, categorization, and models
+HSPLdev/uzukip/launcher/ui/LauncherViewModel**;->**(**)**
+Ldev/uzukip/launcher/ui/LauncherViewModel**;
+HSPLdev/uzukip/launcher/data/AppRepository**;->**(**)**
+Ldev/uzukip/launcher/data/AppRepository**;
+HSPLdev/uzukip/launcher/data/AppCategorizer**;->**(**)**
+Ldev/uzukip/launcher/data/AppCategorizer**;
+HSPLdev/uzukip/launcher/data/LauncherPreferencesRepository**;->**(**)**
+Ldev/uzukip/launcher/data/LauncherPreferencesRepository**;
+HSPLdev/uzukip/launcher/model/**;->**(**)**
+Ldev/uzukip/launcher/model/**;
+
+# Home screen & App Drawer hot UI paths
+HSPLdev/uzukip/launcher/ui/home/**;->**(**)**
+Ldev/uzukip/launcher/ui/home/**;
+HSPLdev/uzukip/launcher/ui/drawer/**;->**(**)**
+Ldev/uzukip/launcher/ui/drawer/**;
+HSPLdev/uzukip/launcher/ui/icons/**;->**(**)**
+Ldev/uzukip/launcher/ui/icons/**;
+HSPLdev/uzukip/launcher/ui/theme/**;->**(**)**
+Ldev/uzukip/launcher/ui/theme/**;
+
+# Async diagnostics startup path
+HSPLdev/uzukip/launcher/diagnostics/CrashLogStore**;->**(**)**
+Ldev/uzukip/launcher/diagnostics/CrashLogStore**;
