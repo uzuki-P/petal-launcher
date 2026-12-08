@@ -324,6 +324,26 @@ fun AppDrawerSheet(
             closedByPull = false
             pullDownPx = 0f
             listScrolledInGesture = false
+        } else {
+            // Reset transient drawer state when closed while keeping the drawer composed and warm.
+            searchExpanded = false
+            actionApp = null
+            openFolderId = null
+            folderReorderPackage = null
+            actionFolder = null
+            creatingFolderFor = null
+            renamingFolder = null
+            coloringFolder = null
+            addingAppsFolderId = null
+            pickingFolderForApp = null
+            contextCategory = null
+            addingCustomCategory = false
+            renamingCategory = null
+            editingCategoryIcon = null
+            reorderingCategoryId = null
+            selectedMoveKey = null
+            pendingSortProtection = null
+            focusManager.clearFocus()
         }
     }
 

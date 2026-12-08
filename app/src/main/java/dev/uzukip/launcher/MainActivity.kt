@@ -47,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -85,6 +86,7 @@ import dev.uzukip.launcher.ui.widgets.PetalAppWidgetHostView
 import java.io.IOException
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineStart
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -455,8 +457,15 @@ class MainActivity : FragmentActivity() {
                 raw.coerceIn(0f, 1f)
             }
         }
-        val drawerLayerVisible by remember(currentDrawerProgress) {
+        val drawerLayerVisibleState = remember(currentDrawerProgress) {
             derivedStateOf { currentDrawerProgress() > 0.001f }
+        }
+        var drawerWarmedUp by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            // Let HomeScreen draw its first frame before pre-composing the drawer off-screen.
+            withFrameNanos { }
+            delay(120)
+            drawerWarmedUp = true
         }
 
         LaunchedEffect(activeOverlay) {
@@ -598,13 +607,22 @@ class MainActivity : FragmentActivity() {
                 modifier = homeModifier
             )
 
-            val showDrawerLayer = activeOverlay == LauncherOverlay.DRAWER || drawerLayerVisible
-            if (showDrawerLayer) {
+            val isDrawerOverlayActive = activeOverlay == LauncherOverlay.DRAWER
+            val keepDrawerMounted = drawerWarmedUp || isDrawerOverlayActive || drawerLayerVisibleState.value
+            if (keepDrawerMounted) {
                 val drawerContainerModifier = Modifier
                     .fillMaxSize()
                     .zIndex(1f)
+                    .layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints)
+                        layout(constraints.maxWidth, constraints.maxHeight) {
+                            if (isDrawerOverlayActive || drawerLayerVisibleState.value) {
+                                placeable.place(0, 0)
+                            }
+                        }
+                    }
                     .let { mod ->
-                        if (activeOverlay == LauncherOverlay.DRAWER) {
+                        if (isDrawerOverlayActive) {
                             mod.pointerInput(Unit) {
                                 awaitPointerEventScope {
                                     while (true) awaitPointerEvent()
