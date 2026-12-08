@@ -210,9 +210,6 @@ fun FolderOpenDialog(
                         color = mutedColor
                     )
                 }
-                IconButton(onClick = onAddApps) {
-                    Icon(Icons.Outlined.Add, contentDescription = "Add apps", tint = mutedColor)
-                }
                 Box {
                     IconButton(onClick = { sortMenuExpanded = true }) {
                         Icon(
@@ -225,6 +222,17 @@ fun FolderOpenDialog(
                         expanded = sortMenuExpanded,
                         onDismissRequest = { sortMenuExpanded = false }
                     ) {
+                        DropdownMenuItem(
+                            text = { Text("Add apps") },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.Add, contentDescription = null)
+                            },
+                            onClick = {
+                                sortMenuExpanded = false
+                                onAddApps()
+                            }
+                        )
+                        HorizontalDivider()
                         if (apps.size > 1) {
                             DropdownMenuItem(
                                 text = { Text(if (isReordering) "Done reordering" else "Reorder manually") },
