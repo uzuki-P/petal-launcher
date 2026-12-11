@@ -550,14 +550,12 @@ fun HomeScreen(
             }
         }
 
-        if (uiState.settings.showGestureGuide) {
-            HomeGestureGuideOverlay(
-                guideState = gestureGuideState,
-                uiState = uiState,
-                appRepository = appRepository,
-                hiddenPackages = hiddenPackages
-            )
-        }
+        HomeGestureGuideOverlay(
+            guideState = gestureGuideState,
+            uiState = uiState,
+            appRepository = appRepository,
+            hiddenPackages = hiddenPackages
+        )
     }
 
     if (showHomeMenu) {

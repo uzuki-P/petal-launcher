@@ -151,6 +151,7 @@ import dev.uzukip.launcher.model.FolderBackgroundMode
 import dev.uzukip.launcher.model.FolderDialogStyle
 import dev.uzukip.launcher.model.FolderPreviewStyle
 import dev.uzukip.launcher.model.GestureAction
+import dev.uzukip.launcher.model.GestureGuideStyle
 import dev.uzukip.launcher.model.IconAppearanceConfig
 import dev.uzukip.launcher.model.IconBackgroundMode
 import dev.uzukip.launcher.model.IconShape
@@ -1332,13 +1333,13 @@ private fun GestureSettings(
     }
 
     SettingsCard("Feedback") {
-        SettingsToggle(
-            label = "Show gesture guide",
-            checked = settings.showGestureGuide,
-            subtitle = "Show the action hint while swiping on the Home screen"
-        ) { enabled ->
-            onUpdateSettings { it.copy(showGestureGuide = enabled) }
-        }
+        SettingsChoiceRow(
+            title = "Gesture guide",
+            choices = GestureGuideStyle.entries,
+            selected = settings.gestureGuideStyle,
+            label = GestureGuideStyle::label,
+            onSelect = { style -> onUpdateSettings { it.copy(gestureGuideStyle = style) } }
+        )
     }
 
     activeTarget?.let { target ->

@@ -338,6 +338,13 @@ enum class RefreshRateMode(val label: String, val targetHz: Float?) {
 }
 
 @Serializable
+enum class GestureGuideStyle(val label: String) {
+    FLOATING("Floating"),
+    EDGE("Static"),
+    OFF("Off")
+}
+
+@Serializable
 enum class FolderDialogStyle(val label: String) {
     IMMERSIVE("Immersive"),
     CENTERED("Centered")
@@ -458,7 +465,7 @@ data class LauncherSettings(
     val swipeRightAppPackage: String? = null,
     val doubleTapAction: GestureAction = GestureAction.OPEN_SEARCH,
     val doubleTapAppPackage: String? = null,
-    val showGestureGuide: Boolean = true,
+    val gestureGuideStyle: GestureGuideStyle = GestureGuideStyle.FLOATING,
     val iconAppearance: IconAppearanceConfig = IconAppearanceConfig(),
     val biometricEnabled: Boolean = true,
     val requireKeyAndBiometric: Boolean = false,
