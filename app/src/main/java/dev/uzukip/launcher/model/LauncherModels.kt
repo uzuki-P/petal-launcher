@@ -458,6 +458,7 @@ data class LauncherSettings(
     val swipeRightAppPackage: String? = null,
     val doubleTapAction: GestureAction = GestureAction.OPEN_SEARCH,
     val doubleTapAppPackage: String? = null,
+    val showGestureGuide: Boolean = true,
     val iconAppearance: IconAppearanceConfig = IconAppearanceConfig(),
     val biometricEnabled: Boolean = true,
     val requireKeyAndBiometric: Boolean = false,

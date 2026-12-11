@@ -89,7 +89,7 @@ internal object SettingsSearch {
             title = "Gestures",
             sectionTitle = "Controls",
             route = SettingsRoute.GESTURES,
-            keywords = listOf("double tap", "swipe up", "swipe down", "swipe left", "swipe right", "notifications", "search")
+            keywords = listOf("double tap", "swipe up", "swipe down", "swipe left", "swipe right", "notifications", "search", "gesture guide", "gesture trigger", "hint")
         ),
 
         // Backup

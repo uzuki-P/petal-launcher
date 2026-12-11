@@ -1331,6 +1331,16 @@ private fun GestureSettings(
         )
     }
 
+    SettingsCard("Feedback") {
+        SettingsToggle(
+            label = "Show gesture guide",
+            checked = settings.showGestureGuide,
+            subtitle = "Show the action hint while swiping on the Home screen"
+        ) { enabled ->
+            onUpdateSettings { it.copy(showGestureGuide = enabled) }
+        }
+    }
+
     activeTarget?.let { target ->
         val hiddenPkgs = remember(uiState.hiddenApps) {
             uiState.hiddenApps.map { it.packageName }.toSet()

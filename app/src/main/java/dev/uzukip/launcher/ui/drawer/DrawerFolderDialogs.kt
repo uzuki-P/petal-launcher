@@ -9,6 +9,17 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.Stable
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionOnScreen
+import androidx.compose.ui.unit.toSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -90,6 +101,34 @@ import dev.uzukip.launcher.ui.components.SmartPickerSectionHeader
 import dev.uzukip.launcher.ui.components.verticalScrollEdgeShadows
 import dev.uzukip.launcher.ui.icons.AdaptiveAppIcon
 
+/**
+ * Tracks the on-screen bounds of the drawer header that is currently visible, so the
+ * immersive folder dialog can place its own header exactly over it.
+ */
+@Stable
+class FolderHeaderAnchorHolder {
+    private var owner: Any? = null
+    var bounds by mutableStateOf<Rect?>(null)
+        private set
+
+    fun report(owner: Any, rect: Rect, screenWidthPx: Float) {
+        val onScreen = rect.left > -1f && rect.left < screenWidthPx / 2f
+        if (onScreen) {
+            this.owner = owner
+            if (bounds != rect) bounds = rect
+        } else {
+            release(owner)
+        }
+    }
+
+    fun release(owner: Any) {
+        if (this.owner === owner) {
+            this.owner = null
+            bounds = null
+        }
+    }
+}
+
 internal fun computeFolderGridMaxHeightDp(
     appCount: Int,
     columns: Int,
@@ -154,9 +193,12 @@ fun FolderOpenDialog(
     onRenameFolder: () -> Unit,
     onAddApps: () -> Unit,
     onDeleteFolder: () -> Unit,
-    onPickColor: (() -> Unit)? = null
+    onPickColor: (() -> Unit)? = null,
+    headerAnchor: Rect? = null
 ) {
     val scheme = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+    var dialogRootBounds by remember { mutableStateOf<Rect?>(null) }
     val badgeCounts = if (settings.showNotificationBadges) {
         NotificationBadgeStore.countsByPackage.collectAsState().value
     } else {
@@ -171,6 +213,19 @@ fun FolderOpenDialog(
     val iconSize = settings.drawerIconSizeDp.coerceIn(40, 64).dp
     val labelFontSize = settings.drawerLabelSizeSp.coerceIn(10, 16).sp
     val labelLines = if (settings.drawerTwoLineLabels) 2 else 1
+    val bodyVerticalPadding = if (isImmersive) 16.dp else 12.dp
+    // In immersive mode, line the folder header up with the drawer header behind it.
+    val alignedAnchor = if (isImmersive) {
+        headerAnchor?.takeIf { anchor ->
+            val root = dialogRootBounds
+            root == null || (
+                anchor.left >= root.left - 1f && anchor.right <= root.right + 1f &&
+                    anchor.top >= root.top - 1f && anchor.bottom <= root.bottom + 1f
+                )
+        }
+    } else {
+        null
+    }
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var isReordering by remember(folder.id) { mutableStateOf(initialReorderPackage != null) }
     var selectedMovePackage by remember(folder.id) { mutableStateOf(initialReorderPackage) }
@@ -188,15 +243,26 @@ fun FolderOpenDialog(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(
-                        start = 18.dp,
-                        end = 8.dp,
-                        top = if (floatAtBottom) 8.dp else 0.dp,
-                        bottom = if (floatAtBottom) 0.dp else 8.dp
+                    .then(
+                        if (alignedAnchor != null) {
+                            // Mirrors InlineCategoryHeader's paddings so title and menu line up.
+                            Modifier.padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp)
+                        } else {
+                            Modifier.padding(
+                                start = 18.dp,
+                                end = 8.dp,
+                                top = if (floatAtBottom) 8.dp else 0.dp,
+                                bottom = if (floatAtBottom) 0.dp else 8.dp
+                            )
+                        }
                     ),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(vertical = if (alignedAnchor != null) 2.dp else 0.dp)
+                ) {
                     Text(
                         text = folder.name,
                         style = if (isImmersive) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
@@ -312,7 +378,7 @@ fun FolderOpenDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = if (isImmersive) 16.dp else 12.dp)
+                .padding(vertical = bodyVerticalPadding)
         ) {
             if (!floatAtBottom) {
                 folderHeader()
@@ -509,18 +575,27 @@ fun FolderOpenDialog(
                         indication = null,
                         onClick = onDismiss
                     )
-                    .safeDrawingPadding()
-                    .padding(
-                        start = 12.dp,
-                        end = 12.dp,
-                        top = 20.dp,
-                        bottom = if (floatAtBottom) 28.dp else 20.dp
+                    .onGloballyPositioned { coordinates ->
+                        val bounds = Rect(coordinates.positionOnScreen(), coordinates.size.toSize())
+                        if (dialogRootBounds != bounds) dialogRootBounds = bounds
+                    }
+                    .then(
+                        immersiveDialogPadding(
+                            anchor = alignedAnchor,
+                            root = dialogRootBounds,
+                            floatAtBottom = floatAtBottom,
+                            bodyVerticalPadding = bodyVerticalPadding,
+                            density = density
+                        )
                     ),
                 contentAlignment = dialogAlignment
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        // Hide the first frame while the dialog root is measured, so the
+                        // anchored header does not jump into place.
+                        .graphicsLayer { alpha = if (alignedAnchor != null && dialogRootBounds == null) 0f else 1f }
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -570,6 +645,41 @@ fun FolderOpenDialog(
                     folderBody(scheme.onSurface, scheme.onSurfaceVariant)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun immersiveDialogPadding(
+    anchor: Rect?,
+    root: Rect?,
+    floatAtBottom: Boolean,
+    bodyVerticalPadding: androidx.compose.ui.unit.Dp,
+    density: androidx.compose.ui.unit.Density
+): Modifier {
+    if (anchor == null || root == null) {
+        return Modifier
+            .safeDrawingPadding()
+            .padding(
+                start = 12.dp,
+                end = 12.dp,
+                top = 20.dp,
+                bottom = if (floatAtBottom) 28.dp else 20.dp
+            )
+    }
+    return with(density) {
+        val start = (anchor.left - root.left).coerceAtLeast(0f).toDp()
+        val end = (root.right - anchor.right).coerceAtLeast(0f).toDp()
+        if (floatAtBottom) {
+            val bottom = (root.bottom - anchor.bottom).toDp() - bodyVerticalPadding
+            Modifier
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                .padding(start = start, end = end, top = 20.dp, bottom = bottom.coerceAtLeast(0.dp))
+        } else {
+            val top = (anchor.top - root.top).toDp() - bodyVerticalPadding
+            Modifier
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+                .padding(start = start, end = end, top = top.coerceAtLeast(0.dp), bottom = 20.dp)
         }
     }
 }

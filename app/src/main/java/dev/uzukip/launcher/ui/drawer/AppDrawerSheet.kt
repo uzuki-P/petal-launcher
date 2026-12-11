@@ -111,6 +111,12 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionOnScreen
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -254,6 +260,7 @@ fun AppDrawerSheet(
     // Dialog & reorder states
     var actionApp by remember { mutableStateOf<Pair<AppInfo, String?>?>(null) } // (app, folderIdOrNull)
     var openFolderId by remember { mutableStateOf<String?>(null) }
+    val folderHeaderAnchor = remember { FolderHeaderAnchorHolder() }
     var folderReorderPackage by remember { mutableStateOf<String?>(null) }
     var actionFolder by remember { mutableStateOf<DrawerFolder?>(null) }
     var creatingFolderFor by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
@@ -532,7 +539,8 @@ fun AppDrawerSheet(
                             onStartReorder = null,
                             onResetAutoSort = {},
                             onOpenHiddenVault = onOpenHiddenVault,
-                            onOpenSettings = onOpenSettings
+                            onOpenSettings = onOpenSettings,
+                            anchorHolder = folderHeaderAnchor
                         )
                     },
                     primaryText = drawerPrimaryText,
@@ -596,7 +604,8 @@ fun AppDrawerSheet(
                                         onStartReorder = { requestReorder(category) },
                                         onResetAutoSort = { onResetCategoryAutoSortById(category.id) },
                                         onOpenHiddenVault = onOpenHiddenVault,
-                                        onOpenSettings = onOpenSettings
+                                        onOpenSettings = onOpenSettings,
+                                        anchorHolder = folderHeaderAnchor
                                     )
                                 }
                             }
@@ -742,7 +751,8 @@ fun AppDrawerSheet(
                                 onStartReorder = { requestReorder(activeCategory) },
                                 onResetAutoSort = { onResetCategoryAutoSortById(activeCategory.id) },
                                 onOpenHiddenVault = onOpenHiddenVault,
-                                onOpenSettings = onOpenSettings
+                                onOpenSettings = onOpenSettings,
+                                anchorHolder = folderHeaderAnchor
                             )
                         }
                     }
@@ -847,7 +857,8 @@ fun AppDrawerSheet(
                     openFolderId = null
                     onDeleteFolder(folder.id)
                 },
-                onPickColor = { coloringFolder = folder }
+                onPickColor = { coloringFolder = folder },
+                headerAnchor = folderHeaderAnchor.bounds
             )
         }
     }
@@ -1077,12 +1088,33 @@ private fun InlineCategoryHeader(
     onStartReorder: (() -> Unit)?,
     onResetAutoSort: () -> Unit,
     onOpenHiddenVault: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    anchorHolder: FolderHeaderAnchorHolder? = null
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    val anchorKey = remember { Any() }
+    val screenWidthPx = with(LocalDensity.current) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
+    if (anchorHolder != null) {
+        DisposableEffect(anchorHolder) {
+            onDispose { anchorHolder.release(anchorKey) }
+        }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(
+                if (anchorHolder != null) {
+                    Modifier.onGloballyPositioned { coordinates ->
+                        anchorHolder.report(
+                            owner = anchorKey,
+                            rect = Rect(coordinates.positionOnScreen(), coordinates.size.toSize()),
+                            screenWidthPx = screenWidthPx
+                        )
+                    }
+                } else {
+                    Modifier
+                }
+            )
             .padding(start = 6.dp, top = 6.dp, end = 2.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
