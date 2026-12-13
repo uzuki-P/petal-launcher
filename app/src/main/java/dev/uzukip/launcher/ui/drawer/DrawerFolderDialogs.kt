@@ -692,7 +692,10 @@ fun FolderActionsDialog(
     onAddApps: () -> Unit,
     onMoveIcon: () -> Unit,
     onDelete: () -> Unit,
-    onPickColor: (() -> Unit)? = null
+    onPickColor: (() -> Unit)? = null,
+    moveLabel: String = "Move folder",
+    moveIcon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Outlined.OpenWith,
+    subtitle: String = "Folder"
 ) {
     val scheme = MaterialTheme.colorScheme
     Dialog(onDismissRequest = onDismiss) {
@@ -736,7 +739,7 @@ fun FolderActionsDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Folder",
+                            text = subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = scheme.onSurfaceVariant
                         )
@@ -761,7 +764,7 @@ fun FolderActionsDialog(
                         onPickColor()
                     }
                 }
-                FolderActionRow(Icons.Outlined.OpenWith, "Move folder") {
+                FolderActionRow(moveIcon, moveLabel) {
                     onDismiss()
                     onMoveIcon()
                 }

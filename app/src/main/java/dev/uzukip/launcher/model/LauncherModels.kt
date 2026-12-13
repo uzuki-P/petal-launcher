@@ -118,6 +118,14 @@ data class DockPage(
 ) {
     companion object {
         const val DOCK_COLUMNS = 5
+
+        /** Slot values with this prefix reference a [HomeFolderItem] (with inDock = true) by id. */
+        const val FOLDER_SLOT_PREFIX = "folder:"
+
+        fun folderSlot(folderId: String): String = "$FOLDER_SLOT_PREFIX$folderId"
+
+        fun folderIdOf(slot: String?): String? =
+            slot?.takeIf { it.startsWith(FOLDER_SLOT_PREFIX) }?.removePrefix(FOLDER_SLOT_PREFIX)
     }
 }
 
@@ -207,7 +215,9 @@ data class HomeFolderItem(
     val packageNames: List<String> = emptyList(),
     val col: Int = 2,
     val row: Int = 20,
-    val customColor: Long? = null
+    val customColor: Long? = null,
+    /** True when the folder lives in a dock slot instead of on the home canvas. */
+    val inDock: Boolean = false
 ) {
     fun clamped(): HomeFolderItem = copy(
         col = col.coerceIn(0, HomeWidgetItem.GRID_COLUMNS - HomeShortcutItem.COL_SPAN),

@@ -531,8 +531,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun addAppToHome(app: AppInfo) {
         viewModelScope.launch {
-            val existing = prefsRepo.current().homeShortcuts
-            val (col, row) = nextHomeShortcutPosition(existing)
+            val persisted = prefsRepo.current()
+            val existing = persisted.homeShortcuts
+            val (col, row) = nextHomeTilePosition(occupiedHomeTiles(persisted.homeShortcuts, persisted.homeFolders))
             val item = HomeShortcutItem(
                 id = UUID.randomUUID().toString(),
                 packageName = app.packageName,
@@ -548,8 +549,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun addShortcutToHome(shortcut: AppShortcutItem) {
         viewModelScope.launch {
-            val existing = prefsRepo.current().homeShortcuts
-            val (col, row) = nextHomeShortcutPosition(existing)
+            val persisted = prefsRepo.current()
+            val existing = persisted.homeShortcuts
+            val (col, row) = nextHomeTilePosition(occupiedHomeTiles(persisted.homeShortcuts, persisted.homeFolders))
             val item = HomeShortcutItem(
                 id = UUID.randomUUID().toString(),
                 packageName = shortcut.packageName,
@@ -592,20 +594,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private fun nextHomeShortcutPosition(existing: List<HomeShortcutItem>): Pair<Int, Int> {
-        val candidateCols = listOf(1, 6, 11, 16, 20)
-        val candidateRows = listOf(29, 23, 17, 11, 5)
-        for (r in candidateRows) {
-            for (c in candidateCols) {
-                val overlaps = existing.any { item ->
-                    kotlin.math.abs(item.col - c) < HomeShortcutItem.COL_SPAN &&
-                        kotlin.math.abs(item.row - r) < HomeShortcutItem.ROW_SPAN
-                }
-                if (!overlaps) return c to r
-            }
-        }
-        return 2 to 29
-    }
+    private fun occupiedHomeTiles(
+        shortcuts: List<HomeShortcutItem>,
+        folders: List<HomeFolderItem>
+    ): List<Pair<Int, Int>> =
+        shortcuts.map { it.col to it.row } + folders.filterNot { it.inDock }.map { it.col to it.row }
 
     fun createFolder(
         name: String,
@@ -653,9 +646,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val trimmed = name.trim().ifBlank { "Folder" }
         viewModelScope.launch {
             val persisted = prefsRepo.current()
-            val occupied = persisted.homeShortcuts.map { it.col to it.row } +
-                persisted.homeFolders.map { it.col to it.row }
-            val (col, row) = nextHomeTilePosition(occupied)
+            val (col, row) = nextHomeTilePosition(occupiedHomeTiles(persisted.homeShortcuts, persisted.homeFolders))
             val folder = HomeFolderItem(
                 id = UUID.randomUUID().toString(),
                 name = trimmed,
@@ -696,10 +687,148 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun deleteHomeFolder(folderId: String) {
         viewModelScope.launch {
-            val existing = prefsRepo.current().homeFolders
-            prefsRepo.saveHomeFolders(existing.filterNot { it.id == folderId })
-            showStatus("Removed folder from Home")
+            val persisted = prefsRepo.current()
+            val target = persisted.homeFolders.firstOrNull { it.id == folderId }
+            prefsRepo.saveHomeFolders(persisted.homeFolders.filterNot { it.id == folderId })
+            val slotValue = DockPage.folderSlot(folderId)
+            if (persisted.dockPages.any { slotValue in it.slots }) {
+                prefsRepo.saveDockPages(
+                    persisted.dockPages.map { page -> DockPage(page.slots.map { if (it == slotValue) null else it }) }
+                )
+            }
+            showStatus(if (target?.inDock == true) "Removed folder from Dock" else "Removed folder from Home")
         }
+    }
+
+    /** Moves a placed home app into an existing folder, removing it from the home canvas. */
+    fun moveHomeShortcutIntoFolder(shortcutItemId: String, folderId: String) {
+        viewModelScope.launch {
+            val persisted = prefsRepo.current()
+            val shortcut = persisted.homeShortcuts.firstOrNull { it.id == shortcutItemId } ?: return@launch
+            val target = persisted.homeFolders.firstOrNull { it.id == folderId } ?: return@launch
+            prefsRepo.saveHomeFolders(
+                persisted.homeFolders.map { folder ->
+                    if (folder.id == folderId && shortcut.packageName !in folder.packageNames) {
+                        folder.copy(packageNames = folder.packageNames + shortcut.packageName)
+                    } else {
+                        folder
+                    }
+                }
+            )
+            prefsRepo.saveHomeShortcuts(persisted.homeShortcuts.filterNot { it.id == shortcutItemId })
+            showStatus("Moved to \"${target.name}\"")
+        }
+    }
+
+    /** Replaces a placed home app with a new folder at the same spot that contains it. */
+    fun createHomeFolderFromShortcut(shortcutItemId: String, name: String) {
+        val trimmed = name.trim().ifBlank { "Folder" }
+        viewModelScope.launch {
+            val persisted = prefsRepo.current()
+            val shortcut = persisted.homeShortcuts.firstOrNull { it.id == shortcutItemId } ?: return@launch
+            val folder = HomeFolderItem(
+                id = UUID.randomUUID().toString(),
+                name = trimmed,
+                packageNames = listOf(shortcut.packageName),
+                col = shortcut.col,
+                row = shortcut.row
+            ).clamped()
+            prefsRepo.saveHomeFolders(persisted.homeFolders + folder)
+            prefsRepo.saveHomeShortcuts(persisted.homeShortcuts.filterNot { it.id == shortcutItemId })
+            showStatus("Created folder \"$trimmed\"")
+        }
+    }
+
+    /** Creates a folder that lives in the given dock slot, replacing whatever was there. */
+    fun createDockFolder(pageIndex: Int, slotIndex: Int, name: String, initialPackages: List<String> = emptyList()) {
+        val trimmed = name.trim().ifBlank { "Folder" }
+        viewModelScope.launch {
+            val persisted = prefsRepo.current()
+            val folder = HomeFolderItem(
+                id = UUID.randomUUID().toString(),
+                name = trimmed,
+                packageNames = initialPackages.distinct(),
+                inDock = true
+            )
+            val previous = persisted.dockPages.getOrNull(pageIndex)?.slots?.getOrNull(slotIndex)
+            prefsRepo.saveHomeFolders(
+                releaseDockFolder(persisted.homeFolders, persisted.homeShortcuts, previous) + folder
+            )
+            prefsRepo.saveDockPages(
+                withDockSlot(persisted.dockPages, pageIndex, slotIndex, DockPage.folderSlot(folder.id))
+            )
+            showStatus("Created folder \"$trimmed\" in Dock")
+        }
+    }
+
+    /** Moves a dock app into an existing folder and clears its dock slot. */
+    fun moveDockAppIntoFolder(pageIndex: Int, slotIndex: Int, folderId: String) {
+        viewModelScope.launch {
+            val persisted = prefsRepo.current()
+            val packageName = persisted.dockPages.getOrNull(pageIndex)?.slots?.getOrNull(slotIndex)
+                ?.takeIf { DockPage.folderIdOf(it) == null } ?: return@launch
+            val target = persisted.homeFolders.firstOrNull { it.id == folderId } ?: return@launch
+            prefsRepo.saveHomeFolders(
+                persisted.homeFolders.map { folder ->
+                    if (folder.id == folderId && packageName !in folder.packageNames) {
+                        folder.copy(packageNames = folder.packageNames + packageName)
+                    } else {
+                        folder
+                    }
+                }
+            )
+            prefsRepo.saveDockPages(withDockSlot(persisted.dockPages, pageIndex, slotIndex, null))
+            showStatus("Moved to \"${target.name}\"")
+        }
+    }
+
+    /** Takes a dock folder out of the dock and places it on the home canvas. */
+    fun moveDockFolderToHome(folderId: String) {
+        viewModelScope.launch {
+            val persisted = prefsRepo.current()
+            val slotValue = DockPage.folderSlot(folderId)
+            prefsRepo.saveHomeFolders(
+                releaseDockFolder(persisted.homeFolders, persisted.homeShortcuts, slotValue)
+            )
+            prefsRepo.saveDockPages(
+                persisted.dockPages.map { page -> DockPage(page.slots.map { if (it == slotValue) null else it }) }
+            )
+            showStatus("Moved folder to Home")
+        }
+    }
+
+    /**
+     * When a dock slot that held a folder gets a new value, the folder is kept by placing it on
+     * the home canvas instead of silently dropping it.
+     */
+    private fun releaseDockFolder(
+        folders: List<HomeFolderItem>,
+        shortcuts: List<HomeShortcutItem>,
+        previousSlotValue: String?
+    ): List<HomeFolderItem> {
+        val folderId = DockPage.folderIdOf(previousSlotValue) ?: return folders
+        val (col, row) = nextHomeTilePosition(occupiedHomeTiles(shortcuts, folders))
+        return folders.map { folder ->
+            if (folder.id == folderId) folder.copy(inDock = false, col = col, row = row).clamped() else folder
+        }
+    }
+
+    private fun withDockSlot(
+        currentPages: List<DockPage>,
+        pageIndex: Int,
+        slotIndex: Int,
+        value: String?
+    ): List<DockPage> {
+        val cols = maxOf(uiState.value.settings.dockColumns.coerceIn(4, 7), slotIndex + 1)
+        val pages = currentPages.toMutableList()
+        while (pages.size <= pageIndex) {
+            pages.add(DockPage(List(cols) { null }))
+        }
+        val slots = pages[pageIndex].slots.toMutableList()
+        while (slots.size < cols) slots.add(null)
+        slots[slotIndex] = value
+        pages[pageIndex] = DockPage(slots)
+        return pages
     }
 
     fun addAppToHomeFolder(folderId: String, packageName: String) {
@@ -1096,6 +1225,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             if (emptyIdx >= 0) {
                 slots[emptyIdx] = packageName
             } else {
+                val displaced = slots[cols - 1]
+                if (DockPage.folderIdOf(displaced) != null) {
+                    val persisted = prefsRepo.current()
+                    prefsRepo.saveHomeFolders(
+                        releaseDockFolder(persisted.homeFolders, persisted.homeShortcuts, displaced)
+                    )
+                }
                 slots[cols - 1] = packageName
             }
             pages[pageIndex] = DockPage(slots)
@@ -1105,19 +1241,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setDockSlot(pageIndex: Int, slotIndex: Int, packageName: String?) {
+        if (slotIndex < 0) return
         viewModelScope.launch {
-            val cols = maxOf(uiState.value.settings.dockColumns.coerceIn(4, 7), slotIndex + 1)
-            val pages = uiState.value.dockPages.toMutableList()
-            while (pages.size <= pageIndex) {
-                pages.add(DockPage(List(cols) { null }))
+            val persisted = prefsRepo.current()
+            val previous = persisted.dockPages.getOrNull(pageIndex)?.slots?.getOrNull(slotIndex)
+            if (previous == packageName) return@launch
+            if (DockPage.folderIdOf(previous) != null) {
+                prefsRepo.saveHomeFolders(
+                    releaseDockFolder(persisted.homeFolders, persisted.homeShortcuts, previous)
+                )
+                showStatus("Moved folder to Home")
             }
-            val slots = pages[pageIndex].slots.toMutableList()
-            while (slots.size < cols) slots.add(null)
-            if (slotIndex in slots.indices) {
-                slots[slotIndex] = packageName
-                pages[pageIndex] = DockPage(slots)
-                prefsRepo.saveDockPages(pages)
-            }
+            prefsRepo.saveDockPages(withDockSlot(persisted.dockPages, pageIndex, slotIndex, packageName))
         }
     }
 

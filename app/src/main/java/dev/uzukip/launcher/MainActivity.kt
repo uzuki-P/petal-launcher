@@ -654,6 +654,11 @@ class MainActivity : FragmentActivity() {
                 onRemoveAppFromHomeFolder = viewModel::removeAppFromHomeFolder,
                 onReorderHomeFolderApp = viewModel::reorderHomeFolderApp,
                 onSortHomeFolderApps = viewModel::sortHomeFolderApps,
+                onMoveHomeShortcutIntoFolder = viewModel::moveHomeShortcutIntoFolder,
+                onCreateHomeFolderFromShortcut = viewModel::createHomeFolderFromShortcut,
+                onCreateDockFolder = viewModel::createDockFolder,
+                onMoveDockAppIntoFolder = viewModel::moveDockAppIntoFolder,
+                onMoveDockFolderToHome = viewModel::moveDockFolderToHome,
                 onOpenDrawer = {
                     editingWidgetId = null
                     viewModel.openDrawer()

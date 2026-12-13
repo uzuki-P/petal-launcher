@@ -536,4 +536,16 @@ class LauncherCoreUnitTest {
         assertEquals(280f, nearTopLeft.leftPx, 0.01f)
         assertEquals(100f, nearTopLeft.topPx, 0.01f)
     }
+
+    @Test
+    fun dockFolderSlotRoundTripsAndOldFoldersDefaultToHome() {
+        val slot = DockPage.folderSlot("abc")
+        assertEquals("abc", DockPage.folderIdOf(slot))
+        assertEquals(null, DockPage.folderIdOf("com.android.camera2"))
+        assertEquals(null, DockPage.folderIdOf(null))
+
+        val json = Json { ignoreUnknownKeys = true }
+        val legacy = json.decodeFromString<HomeFolderItem>("""{"id":"f","name":"Tools"}""")
+        assertFalse(legacy.inDock)
+    }
 }

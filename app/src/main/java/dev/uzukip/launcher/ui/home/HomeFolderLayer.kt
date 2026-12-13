@@ -53,6 +53,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import dev.uzukip.launcher.data.AppRepository
@@ -96,7 +97,7 @@ fun HomeFolderLayer(
         val cellHeightPx = canvasHeightPx / HomeWidgetItem.GRID_ROWS
 
         folders.forEach { folder ->
-            val apps = remember(folder.packageNames, hiddenPackages) {
+            val apps = remember(folder.packageNames, hiddenPackages, resolveApp) {
                 folder.packageNames
                     .filterNot { it in hiddenPackages }
                     .mapNotNull { resolveApp(it) }
@@ -148,7 +149,6 @@ private fun PlacedHomeFolder(
 ) {
     val density = LocalDensity.current
     val scheme = MaterialTheme.colorScheme
-    val isDark = settings.isDark(isSystemInDarkTheme())
     var draft by remember(folder.id) { mutableStateOf(folder.clamped()) }
     LaunchedEffect(folder) { draft = folder.clamped() }
 
@@ -162,14 +162,6 @@ private fun PlacedHomeFolder(
     val widthDp = with(density) { wPx.toDp() }.coerceAtLeast(64.dp)
     val heightDp = with(density) { hPx.toDp() }.coerceAtLeast(78.dp)
 
-    val folderBg = when {
-        folder.customColor != null -> Color(folder.customColor.toInt()).copy(alpha = 0.88f)
-        settings.folderBackgroundMode == FolderBackgroundMode.LIGHT -> Color(0xD8F1F4FA)
-        settings.folderBackgroundMode == FolderBackgroundMode.DARK -> Color(0xCC121622)
-        isDark -> Color(0xA61A2033)
-        else -> Color(0xCCF1F4FA)
-    }
-    val emptyIconTint = if (folderBg.luminance() > 0.55f) Color(0xFF1A2033) else Color.White
 
     Box(
         modifier = Modifier
@@ -230,66 +222,14 @@ private fun PlacedHomeFolder(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clearAndSetSemantics {},
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(15.dp))
-                        .background(folderBg)
-                        .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(15.dp))
-                        .padding(5.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val previewApps = apps.take(4)
-                    if (previewApps.isEmpty()) {
-                        Icon(
-                            imageVector = Icons.Outlined.Folder,
-                            contentDescription = null,
-                            tint = emptyIconTint.copy(alpha = 0.85f),
-                            modifier = Modifier.size(22.dp)
-                        )
-                    } else {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            for (r in 0 until 2) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    for (c in 0 until 2) {
-                                        val app = previewApps.getOrNull(r * 2 + c)
-                                        if (app != null) {
-                                            AdaptiveAppIcon(
-                                                app = app,
-                                                appRepository = appRepository,
-                                                appearance = settings.iconAppearance,
-                                                size = 17.dp
-                                            )
-                                        } else {
-                                            Spacer(Modifier.size(17.dp))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if (badgeCount > 0) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(x = 2.dp, y = (-2).dp)
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(scheme.error)
-                            .border(1.5.dp, scheme.surface, CircleShape)
-                    )
-                }
-            }
+            HomeFolderIcon(
+                folder = folder,
+                apps = apps,
+                appRepository = appRepository,
+                settings = settings,
+                size = 48.dp,
+                badgeCount = badgeCount
+            )
             Spacer(Modifier.height(3.dp))
             Text(
                 text = folder.name,
@@ -337,6 +277,94 @@ private fun PlacedHomeFolder(
                     Icon(Icons.Rounded.Check, contentDescription = "Done moving folder", tint = scheme.primary, modifier = Modifier.size(20.dp))
                 }
             }
+        }
+    }
+}
+
+/** Folder tile with a 2x2 app preview, shared by home canvas folders and dock folders. */
+@Composable
+fun HomeFolderIcon(
+    folder: HomeFolderItem,
+    apps: List<AppInfo>,
+    appRepository: AppRepository,
+    settings: LauncherSettings,
+    size: Dp,
+    badgeCount: Int = 0,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isDark = settings.isDark(isSystemInDarkTheme())
+    val folderBg = when {
+        folder.customColor != null -> Color(folder.customColor.toInt()).copy(alpha = 0.88f)
+        settings.folderBackgroundMode == FolderBackgroundMode.LIGHT -> Color(0xD8F1F4FA)
+        settings.folderBackgroundMode == FolderBackgroundMode.DARK -> Color(0xCC121622)
+        isDark -> Color(0xA61A2033)
+        else -> Color(0xCCF1F4FA)
+    }
+    val emptyIconTint = if (folderBg.luminance() > 0.55f) Color(0xFF1A2033) else Color.White
+    val padding = size * (5f / 48f)
+    val gap = 2.dp
+    val cellSize = (size - padding * 2 - gap) / 2
+    val corner = RoundedCornerShape(size * (15f / 48f))
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .clearAndSetSemantics {},
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(corner)
+                .background(folderBg)
+                .border(1.dp, Color.White.copy(alpha = 0.24f), corner)
+                .padding(padding),
+            contentAlignment = Alignment.Center
+        ) {
+            val previewApps = apps.take(4)
+            if (previewApps.isEmpty()) {
+                Icon(
+                    imageVector = Icons.Outlined.Folder,
+                    contentDescription = null,
+                    tint = emptyIconTint.copy(alpha = 0.85f),
+                    modifier = Modifier.size(size * 0.46f)
+                )
+            } else {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(gap),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    for (r in 0 until 2) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                            for (c in 0 until 2) {
+                                val app = previewApps.getOrNull(r * 2 + c)
+                                if (app != null) {
+                                    AdaptiveAppIcon(
+                                        app = app,
+                                        appRepository = appRepository,
+                                        appearance = settings.iconAppearance,
+                                        size = cellSize
+                                    )
+                                } else {
+                                    Spacer(Modifier.size(cellSize))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (badgeCount > 0) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 2.dp, y = (-2).dp)
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(scheme.error)
+                    .border(1.5.dp, scheme.surface, CircleShape)
+            )
         }
     }
 }

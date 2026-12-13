@@ -32,6 +32,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.Apps
@@ -101,6 +102,7 @@ import dev.uzukip.launcher.ui.drawer.FolderActionsDialog
 import dev.uzukip.launcher.ui.drawer.FolderColorPickerDialog
 import dev.uzukip.launcher.ui.drawer.FolderNameDialog
 import dev.uzukip.launcher.ui.drawer.FolderOpenDialog
+import dev.uzukip.launcher.ui.drawer.PickFolderForAppDialog
 import dev.uzukip.launcher.ui.icons.AdaptiveAppIcon
 import dev.uzukip.launcher.ui.theme.GlassColors
 import dev.uzukip.launcher.ui.theme.launcherSurface
@@ -135,6 +137,12 @@ fun HomeScreen(
     onRemoveAppFromHomeFolder: (folderId: String, packageName: String) -> Unit = { _, _ -> },
     onReorderHomeFolderApp: (folderId: String, fromPackage: String, toPackage: String) -> Unit = { _, _, _ -> },
     onSortHomeFolderApps: (folderId: String, descending: Boolean) -> Unit = { _, _ -> },
+    onMoveHomeShortcutIntoFolder: (shortcutItemId: String, folderId: String) -> Unit = { _, _ -> },
+    onCreateHomeFolderFromShortcut: (shortcutItemId: String, name: String) -> Unit = { _, _ -> },
+    onCreateDockFolder: (pageIndex: Int, slotIndex: Int, name: String, initialPackages: List<String>) -> Unit =
+        { _, _, _, _ -> },
+    onMoveDockAppIntoFolder: (pageIndex: Int, slotIndex: Int, folderId: String) -> Unit = { _, _, _ -> },
+    onMoveDockFolderToHome: (folderId: String) -> Unit = {},
     onOpenDrawer: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSettingsRoute: (SettingsRoute) -> Unit = { onOpenSettings() },
@@ -194,6 +202,8 @@ fun HomeScreen(
     var actionHomeShortcut by remember { mutableStateOf<HomeShortcutItem?>(null) }
     var editedSlot by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var actionDockApp by remember { mutableStateOf<Triple<AppInfo, Int, Int>?>(null) }
+    var pickingFolderFor by remember { mutableStateOf<FolderTarget?>(null) }
+    var namingFolderFor by remember { mutableStateOf<FolderTarget?>(null) }
     var gestureGuideState by remember { mutableStateOf(GestureGuideState()) }
     val hiddenPackages = remember(uiState.hiddenApps) {
         uiState.hiddenApps.map { it.packageName }.toSet()
@@ -436,7 +446,7 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxSize()
                 )
                 HomeFolderLayer(
-                    folders = uiState.homeFolders,
+                    folders = uiState.homeFolders.filterNot { it.inDock },
                     resolveApp = uiState::resolveApp,
                     hiddenPackages = hiddenPackages,
                     appRepository = appRepository,
@@ -489,34 +499,49 @@ fun HomeScreen(
                         ) {
                             val dockCols = settings.dockColumns.coerceIn(4, 7)
                             repeat(dockCols) { slotIndex ->
-                                val packageName = slots.getOrNull(slotIndex)
-                                val app = uiState.resolveApp(
-                                    packageName?.takeUnless { it in hiddenPackages }
-                                )
-                                val badgeCount = if (settings.showNotificationBadges && app != null) {
-                                    badgeCounts[app.packageName] ?: 0
+                                val slotValue = slots.getOrNull(slotIndex)
+                                val dockFolder = DockPage.folderIdOf(slotValue)?.let { id ->
+                                    uiState.homeFolders.firstOrNull { it.id == id }
+                                }
+                                val dockFolderApps = dockFolder?.packageNames
+                                    ?.filterNot { it in hiddenPackages }
+                                    ?.mapNotNull { uiState.resolveApp(it) }
+                                    .orEmpty()
+                                val app = if (dockFolder != null) {
+                                    null
                                 } else {
-                                    0
+                                    uiState.resolveApp(slotValue?.takeUnless { it in hiddenPackages })
+                                }
+                                val badgeCount = when {
+                                    !settings.showNotificationBadges -> 0
+                                    dockFolder != null -> dockFolderApps.sumOf { badgeCounts[it.packageName] ?: 0 }
+                                    app != null -> badgeCounts[app.packageName] ?: 0
+                                    else -> 0
                                 }
                                 val manageSlot = {
                                     hapticFeedback()
                                     if (editingWidgetId != null) onExitWidgetEditMode()
-                                    if (app != null) {
-                                        actionDockApp = Triple(app, pageIndex, slotIndex)
-                                    } else {
-                                        editedSlot = pageIndex to slotIndex
+                                    when {
+                                        dockFolder != null -> actionHomeFolder = dockFolder
+                                        app != null -> actionDockApp = Triple(app, pageIndex, slotIndex)
+                                        else -> editedSlot = pageIndex to slotIndex
                                     }
                                 }
                                 DockSlot(
                                     app = app,
+                                    folder = dockFolder,
+                                    folderApps = dockFolderApps,
                                     slotNumber = slotIndex + 1,
                                     appRepository = appRepository,
                                     settings = settings,
                                     badgeCount = badgeCount,
                                     onClick = {
                                         if (editingWidgetId != null) onExitWidgetEditMode()
-                                        if (app == null) editedSlot = pageIndex to slotIndex
-                                        else onLaunchApp(app)
+                                        when {
+                                            dockFolder != null -> openHomeFolderId = dockFolder.id
+                                            app != null -> onLaunchApp(app)
+                                            else -> editedSlot = pageIndex to slotIndex
+                                        }
                                     },
                                     onManage = manageSlot,
                                     modifier = Modifier.weight(1f)
@@ -788,9 +813,14 @@ fun HomeScreen(
             onDismiss = { actionHomeFolder = null },
             onRename = { renamingHomeFolder = folder },
             onAddApps = { addingAppsHomeFolderId = folder.id },
-            onMoveIcon = { movingFolderId = folder.id },
+            onMoveIcon = {
+                if (folder.inDock) onMoveDockFolderToHome(folder.id) else movingFolderId = folder.id
+            },
             onDelete = { onDeleteHomeFolder(folder.id) },
-            onPickColor = { coloringHomeFolder = folder }
+            onPickColor = { coloringHomeFolder = folder },
+            moveLabel = if (folder.inDock) "Move to home" else "Move folder",
+            moveIcon = if (folder.inDock) Icons.Rounded.AddToHomeScreen else Icons.Outlined.OpenWith,
+            subtitle = if (folder.inDock) "Dock folder" else "Home folder"
         )
     }
 
@@ -909,6 +939,7 @@ fun HomeScreen(
                 onMoveCategoryId = { catId -> onMoveCategoryId(app.packageName, catId) },
                 onRenameApp = { newLabel -> onRenameApp(app.packageName, newLabel) },
                 onEditAppIcon = { override -> onEditAppIcon(app.packageName, override) },
+                onAddToFolder = { pickingFolderFor = FolderTarget.HomeApp(item.id, app) },
                 onMoveIcon = { movingShortcutId = item.id },
                 onRemoveFromHome = { onRemoveHomeShortcut(item.id) },
                 onRequestHideApp = { onRequestHideApp(app) },
@@ -942,6 +973,7 @@ fun HomeScreen(
             onMoveCategoryId = { catId -> onMoveCategoryId(packageName, catId) },
             onRenameApp = { newLabel -> onRenameApp(packageName, newLabel) },
             onEditAppIcon = { override -> onEditAppIcon(packageName, override) },
+            onAddToFolder = { pickingFolderFor = FolderTarget.Dock(pageIndex, slotIndex, app) },
             onReplaceDockSlot = { editedSlot = pageIndex to slotIndex },
             onRemoveFromDock = { onSetDockSlot(pageIndex, slotIndex, null) },
             onRequestHideApp = { onRequestHideApp(app) },
@@ -967,15 +999,84 @@ fun HomeScreen(
             onAssign = { packageName ->
                 editedSlot = null
                 onSetDockSlot(pageIndex, slotIndex, packageName)
+            },
+            onCreateFolder = {
+                editedSlot = null
+                namingFolderFor = FolderTarget.Dock(pageIndex, slotIndex, app = null)
             }
         )
     }
+
+    pickingFolderFor?.let { target ->
+        val app = target.app
+        val folders = uiState.homeFolders
+        if (app == null || folders.isEmpty()) {
+            // Nothing to pick from: go straight to naming a new folder.
+            LaunchedEffect(target) {
+                pickingFolderFor = null
+                namingFolderFor = target
+            }
+        } else {
+            PickFolderForAppDialog(
+                app = app,
+                folders = folders.map { folder ->
+                    DrawerFolder(
+                        id = folder.id,
+                        name = if (folder.inDock) "${folder.name} (Dock)" else folder.name,
+                        categoryId = "home",
+                        packageNames = folder.packageNames,
+                        customColor = folder.customColor
+                    )
+                },
+                onDismiss = { pickingFolderFor = null },
+                onPickFolder = { picked ->
+                    when (target) {
+                        is FolderTarget.HomeApp -> onMoveHomeShortcutIntoFolder(target.shortcutItemId, picked.id)
+                        is FolderTarget.Dock -> onMoveDockAppIntoFolder(target.pageIndex, target.slotIndex, picked.id)
+                    }
+                },
+                onCreateNewFolder = { namingFolderFor = target }
+            )
+        }
+    }
+
+    namingFolderFor?.let { target ->
+        FolderNameDialog(
+            title = if (target is FolderTarget.Dock) "New dock folder" else "New Home folder",
+            initialName = "",
+            confirmLabel = "Create",
+            onDismiss = { namingFolderFor = null },
+            onConfirm = { name ->
+                namingFolderFor = null
+                when (target) {
+                    is FolderTarget.HomeApp -> onCreateHomeFolderFromShortcut(target.shortcutItemId, name)
+                    is FolderTarget.Dock -> onCreateDockFolder(
+                        target.pageIndex,
+                        target.slotIndex,
+                        name,
+                        listOfNotNull(target.app?.packageName)
+                    )
+                }
+            }
+        )
+    }
+}
+
+/** Where an "Add to folder" action came from, so the chosen folder can absorb that app. */
+private sealed interface FolderTarget {
+    val app: AppInfo?
+
+    data class HomeApp(val shortcutItemId: String, override val app: AppInfo) : FolderTarget
+
+    data class Dock(val pageIndex: Int, val slotIndex: Int, override val app: AppInfo?) : FolderTarget
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DockSlot(
     app: AppInfo?,
+    folder: HomeFolderItem? = null,
+    folderApps: List<AppInfo> = emptyList(),
     slotNumber: Int,
     appRepository: AppRepository,
     settings: LauncherSettings,
@@ -991,7 +1092,7 @@ private fun DockSlot(
         else -> 60
     }
     val iconSize = settings.dockIconSizeDp.coerceIn(38, maxForCols).dp
-    val description = app?.label ?: "Add app to slot $slotNumber"
+    val description = folder?.let { "${it.name} folder" } ?: app?.label ?: "Add app to slot $slotNumber"
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
@@ -1011,7 +1112,16 @@ private fun DockSlot(
                 .clearAndSetSemantics {},
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (app != null) {
+            if (folder != null) {
+                HomeFolderIcon(
+                    folder = folder,
+                    apps = folderApps,
+                    appRepository = appRepository,
+                    settings = settings,
+                    size = iconSize,
+                    badgeCount = badgeCount
+                )
+            } else if (app != null) {
                 AdaptiveAppIcon(
                     app = app,
                     appRepository = appRepository,
@@ -1041,7 +1151,7 @@ private fun DockSlot(
             if (settings.showDockLabels) {
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = app?.label.orEmpty(),
+                    text = folder?.name ?: app?.label.orEmpty(),
                     style = MaterialTheme.typography.labelSmall.copy(
                         shadow = Shadow(Color.Black, Offset(0f, 1f), blurRadius = 3f)
                     ),
@@ -1061,7 +1171,8 @@ private fun DockAppPicker(
     appRepository: AppRepository,
     settings: LauncherSettings,
     onDismiss: () -> Unit,
-    onAssign: (String?) -> Unit
+    onAssign: (String?) -> Unit,
+    onCreateFolder: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     var query by remember { mutableStateOf("") }
@@ -1095,6 +1206,36 @@ private fun DockAppPicker(
                 )
             }
         } else {
+            if (query.isBlank()) {
+                item(key = "new-folder") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(role = Role.Button, onClick = onCreateFolder)
+                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .background(scheme.secondaryContainer, RoundedCornerShape(14.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CreateNewFolder,
+                                contentDescription = null,
+                                tint = scheme.onSecondaryContainer
+                            )
+                        }
+                        Text(
+                            text = "New folder",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = scheme.onSurface
+                        )
+                    }
+                }
+            }
             item { SmartPickerSectionHeader("Apps") }
             items(filtered, key = { it.componentKey }) { app ->
                 val selected = app.packageName == assignedPackage
