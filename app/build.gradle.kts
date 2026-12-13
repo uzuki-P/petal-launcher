@@ -13,8 +13,8 @@ android {
         applicationId = "dev.uzukip.launcher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 44
-        versionName = "0.8.24"
+        versionCode = 45
+        versionName = "0.8.25"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
