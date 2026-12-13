@@ -81,6 +81,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.graphicsLayer
+import dev.uzukip.launcher.model.DragSource
+import dev.uzukip.launcher.model.DropTarget
 import androidx.core.graphics.drawable.toBitmap
 import dev.uzukip.launcher.data.AppRepository
 import dev.uzukip.launcher.data.AppShortcutItem
@@ -111,7 +114,9 @@ fun HomeShortcutLayer(
     onUpdateShortcut: (HomeShortcutItem) -> Unit,
     onRemoveShortcut: (String) -> Unit,
     onExitMoveMode: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    dragController: HomeDragController? = null,
+    onHaptic: () -> Unit = {}
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val badgeCounts = if (settings.showNotificationBadges) {
@@ -144,7 +149,9 @@ fun HomeShortcutLayer(
                 onLongPress = { onLongPressShortcut(item) },
                 onCommit = onUpdateShortcut,
                 onRemove = { onRemoveShortcut(item.id) },
-                onDone = onExitMoveMode
+                onDone = onExitMoveMode,
+                dragController = dragController,
+                onHaptic = onHaptic
             )
         }
     }
@@ -167,10 +174,16 @@ private fun PlacedHomeShortcut(
     onLongPress: () -> Unit,
     onCommit: (HomeShortcutItem) -> Unit,
     onRemove: () -> Unit,
-    onDone: () -> Unit
+    onDone: () -> Unit,
+    dragController: HomeDragController? = null,
+    onHaptic: () -> Unit = {}
 ) {
     val density = LocalDensity.current
     val scheme = MaterialTheme.colorScheme
+    val dragKey = homeAppDragKey(item.id)
+    val isApp = item.shortcutId == null
+    val hovered = dragController?.hoverKey == dragKey
+    val hidden = dragController?.isHidden(dragKey) == true
     var draft by remember(item.id) { mutableStateOf(item.clamped()) }
     LaunchedEffect(item) {
         draft = item.clamped()
@@ -241,6 +254,23 @@ private fun PlacedHomeShortcut(
                     }
                 )
             }
+    } else if (dragController != null) {
+        Modifier
+            .homeDragSource(
+                controller = dragController,
+                payload = {
+                    DragPayload(
+                        source = DragSource.HomeShortcut(item.id),
+                        isFolder = false,
+                        isPinnedShortcut = !isApp,
+                        sourceKey = dragKey,
+                        packageName = item.packageName
+                    )
+                },
+                onTap = onClick,
+                onLongPress = onLongPress,
+                onLongPressHaptic = onHaptic
+            )
     } else {
         Modifier.combinedClickable(
             role = Role.Button,
@@ -264,6 +294,7 @@ private fun PlacedHomeShortcut(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 4.dp, vertical = 4.dp)
+                .graphicsLayer { alpha = if (hidden) 0f else 1f }
                 .clearAndSetSemantics {},
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
@@ -275,7 +306,19 @@ private fun PlacedHomeShortcut(
                     appearance = settings.iconAppearance,
                     size = 50.dp,
                     badgeCount = badgeCount,
-                    showBadgeCount = settings.showNotificationCount
+                    showBadgeCount = settings.showNotificationCount,
+                    modifier = if (dragController != null) {
+                        Modifier
+                            .homeDropTarget(
+                                controller = dragController,
+                                key = dragKey,
+                                target = DropTarget.HomeApp(item.id),
+                                acceptsFolders = false
+                            )
+                            .dropHoverHighlight(hovered = hovered, absorbs = true)
+                    } else {
+                        Modifier
+                    }
                 )
             } else {
                 Box(modifier = Modifier.size(50.dp), contentAlignment = Alignment.Center) {
@@ -679,3 +722,5 @@ private fun ShortcutPickerRow(
         }
     }
 }
+
+fun homeAppDragKey(shortcutId: String) = "home-app:$shortcutId"

@@ -16,6 +16,15 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.zIndex
+import androidx.compose.runtime.LaunchedEffect
+import dev.uzukip.launcher.ui.home.detectTapLongPressDrag
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionOnScreen
@@ -194,11 +203,22 @@ fun FolderOpenDialog(
     onAddApps: () -> Unit,
     onDeleteFolder: () -> Unit,
     onPickColor: (() -> Unit)? = null,
-    headerAnchor: Rect? = null
+    headerAnchor: Rect? = null,
+    externalDrag: FolderExternalDrag? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
     var dialogRootBounds by remember { mutableStateOf<Rect?>(null) }
+    val haptics = LocalHapticFeedback.current
+    // Drag state for apps dragged inside the folder and out onto the home screen.
+    var panelBounds by remember { mutableStateOf<Rect?>(null) }
+    // Leaving the app grid (not just the panel) hands the drag to the home screen, so the
+    // folder header covering the dock does not block dropping there.
+    var gridBounds by remember { mutableStateOf<Rect?>(null) }
+    var draggingPackage by remember(folder.id) { mutableStateOf<String?>(null) }
+    var dragTranslation by remember { mutableStateOf(Offset.Zero) }
+    var detached by remember(folder.id) { mutableStateOf(false) }
+    val tileBounds = remember(folder.id) { mutableMapOf<String, Rect>() }
     val badgeCounts = if (settings.showNotificationBadges) {
         NotificationBadgeStore.countsByPackage.collectAsState().value
     } else {
@@ -459,6 +479,7 @@ fun FolderOpenDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = folderMaxHeight)
+                            .onGloballyPositioned { gridBounds = Rect(it.positionOnScreen(), it.size.toSize()) }
                             .verticalScrollEdgeShadows(
                                 state = folderGridState,
                                 reverseLayout = bottomRightFlow
@@ -493,7 +514,80 @@ fun FolderOpenDialog(
                                         .fillMaxWidth()
                                         .clip(tileShape)
                                         .then(highlightModifier)
-                                        .combinedClickable(
+                                        .then(
+                                            if (externalDrag != null && !isReordering) {
+                                                Modifier
+                                                    .onGloballyPositioned { tileBounds[app.packageName] = Rect(it.positionOnScreen(), it.size.toSize()) }
+                                                    .pointerInput(app.packageName) {
+                                                        var tileOrigin = Offset.Zero
+                                                        var startLocal = Offset.Zero
+                                                        detectTapLongPressDrag(
+                                                            onTap = {
+                                                                onDismiss()
+                                                                onLaunchApp(app)
+                                                            },
+                                                            onLongPress = {
+                                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            },
+                                                            onLongPressRelease = { onAppActions(app) },
+                                                            onDragStart = { local ->
+                                                                tileOrigin = tileBounds[app.packageName]?.topLeft ?: Offset.Zero
+                                                                startLocal = local
+                                                                dragTranslation = Offset.Zero
+                                                                draggingPackage = app.packageName
+                                                            },
+                                                            onDrag = { local ->
+                                                                val screen = tileOrigin + local
+                                                                if (!detached) {
+                                                                    dragTranslation = local - startLocal
+                                                                    val panel = gridBounds ?: panelBounds
+                                                                    if (panel != null && !panel.contains(screen)) {
+                                                                        detached = true
+                                                                        val tile = tileBounds[app.packageName]
+                                                                        val iconCenter = tile?.let {
+                                                                            Offset(it.center.x, it.top + 5.dp.toPx() + iconSize.toPx() / 2)
+                                                                        }?.plus(dragTranslation)
+                                                                        externalDrag.onDragOutStart(app, screen, iconCenter)
+                                                                    }
+                                                                } else {
+                                                                    externalDrag.onDragOutMove(screen)
+                                                                }
+                                                            },
+                                                            onDragEnd = {
+                                                                if (detached) {
+                                                                    externalDrag.onDragOutEnd()
+                                                                } else {
+                                                                    val pointer = tileOrigin + startLocal + dragTranslation
+                                                                    tileBounds.entries
+                                                                        .firstOrNull { (pkg, rect) -> pkg != app.packageName && rect.contains(pointer) }
+                                                                        ?.let { (pkg, _) -> onReorderApp(app.packageName, pkg) }
+                                                                }
+                                                                draggingPackage = null
+                                                                dragTranslation = Offset.Zero
+                                                            },
+                                                            onCancel = {
+                                                                if (detached) externalDrag.onDragOutCancel()
+                                                                draggingPackage = null
+                                                                dragTranslation = Offset.Zero
+                                                            }
+                                                        )
+                                                    }
+                                                    .then(
+                                                        if (draggingPackage == app.packageName) {
+                                                            Modifier
+                                                                .zIndex(5f)
+                                                                .graphicsLayer {
+                                                                    translationX = dragTranslation.x
+                                                                    translationY = dragTranslation.y
+                                                                    scaleX = 1.1f
+                                                                    scaleY = 1.1f
+                                                                }
+                                                        } else {
+                                                            Modifier
+                                                        }
+                                                    )
+                                            } else {
+                                                Modifier.combinedClickable(
                                             role = Role.Button,
                                             onClick = {
                                                 if (isReordering) {
@@ -513,6 +607,8 @@ fun FolderOpenDialog(
                                             },
                                             onLongClick = {
                                                 if (!isReordering) onAppActions(app)
+                                            }
+                                        )
                                             }
                                         )
                                         .padding(horizontal = 4.dp, vertical = 5.dp),
@@ -566,9 +662,11 @@ fun FolderOpenDialog(
             onDismissRequest = onDismiss,
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
+            DialogDimWhenDetached(detached)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer { alpha = if (detached) 0f else 1f }
                     .background(if (isAmoledActive) Color(0xF2000000) else Color(0xD90B0E17))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -593,6 +691,7 @@ fun FolderOpenDialog(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onGloballyPositioned { panelBounds = Rect(it.positionOnScreen(), it.size.toSize()) }
                         // Hide the first frame while the dialog root is measured, so the
                         // anchored header does not jump into place.
                         .graphicsLayer { alpha = if (alignedAnchor != null && dialogRootBounds == null) 0f else 1f }
@@ -611,9 +710,11 @@ fun FolderOpenDialog(
             onDismissRequest = onDismiss,
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
+            DialogDimWhenDetached(detached)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer { alpha = if (detached) 0f else 1f }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -636,6 +737,7 @@ fun FolderOpenDialog(
                     shadowElevation = 10.dp,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onGloballyPositioned { panelBounds = Rect(it.positionOnScreen(), it.size.toSize()) }
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -646,6 +748,26 @@ fun FolderOpenDialog(
                 }
             }
         }
+    }
+}
+
+/**
+ * Lets an app be dragged out of an open folder onto the home screen. Positions are in screen
+ * coordinates; once the drag leaves the folder panel the dialog turns invisible but keeps
+ * receiving the touch, and forwards it here.
+ */
+interface FolderExternalDrag {
+    fun onDragOutStart(app: AppInfo, screenPointer: Offset, iconCenter: Offset?)
+    fun onDragOutMove(screenPointer: Offset)
+    fun onDragOutEnd()
+    fun onDragOutCancel()
+}
+
+@Composable
+private fun DialogDimWhenDetached(detached: Boolean) {
+    val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+    LaunchedEffect(detached, window) {
+        if (detached) window?.setDimAmount(0f)
     }
 }
 

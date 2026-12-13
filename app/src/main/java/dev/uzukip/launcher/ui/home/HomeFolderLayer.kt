@@ -56,8 +56,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.graphicsLayer
 import dev.uzukip.launcher.data.AppRepository
 import dev.uzukip.launcher.model.AppInfo
+import dev.uzukip.launcher.model.DragSource
+import dev.uzukip.launcher.model.DropTarget
 import dev.uzukip.launcher.model.FolderBackgroundMode
 import dev.uzukip.launcher.model.HomeFolderItem
 import dev.uzukip.launcher.model.HomeShortcutItem
@@ -81,7 +84,9 @@ fun HomeFolderLayer(
     onUpdateFolder: (HomeFolderItem) -> Unit,
     onRemoveFolder: (String) -> Unit,
     onExitMoveMode: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    dragController: HomeDragController? = null,
+    onHaptic: () -> Unit = {}
 ) {
     if (folders.isEmpty()) return
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -122,7 +127,9 @@ fun HomeFolderLayer(
                 onLongPress = { onLongPressFolder(folder) },
                 onCommit = onUpdateFolder,
                 onRemove = { onRemoveFolder(folder.id) },
-                onDone = onExitMoveMode
+                onDone = onExitMoveMode,
+                dragController = dragController,
+                onHaptic = onHaptic
             )
         }
     }
@@ -145,8 +152,13 @@ private fun PlacedHomeFolder(
     onLongPress: () -> Unit,
     onCommit: (HomeFolderItem) -> Unit,
     onRemove: () -> Unit,
-    onDone: () -> Unit
+    onDone: () -> Unit,
+    dragController: HomeDragController? = null,
+    onHaptic: () -> Unit = {}
 ) {
+    val dragKey = homeFolderDragKey(folder.id)
+    val hovered = dragController?.hoverKey == dragKey
+    val hidden = dragController?.isHidden(dragKey) == true
     val density = LocalDensity.current
     val scheme = MaterialTheme.colorScheme
     var draft by remember(folder.id) { mutableStateOf(folder.clamped()) }
@@ -208,6 +220,21 @@ private fun PlacedHomeFolder(
                                     }
                                 )
                             }
+                    } else if (dragController != null) {
+                        Modifier.homeDragSource(
+                            controller = dragController,
+                            payload = {
+                                DragPayload(
+                                    source = DragSource.HomeFolder(folder.id),
+                                    isFolder = true,
+                                    sourceKey = dragKey,
+                                    folderId = folder.id
+                                )
+                            },
+                            onTap = onClick,
+                            onLongPress = onLongPress,
+                            onLongPressHaptic = onHaptic
+                        )
                     } else {
                         Modifier.combinedClickable(
                             role = Role.Button,
@@ -228,7 +255,18 @@ private fun PlacedHomeFolder(
                 appRepository = appRepository,
                 settings = settings,
                 size = 48.dp,
-                badgeCount = badgeCount
+                badgeCount = badgeCount,
+                modifier = Modifier
+                    .graphicsLayer { alpha = if (hidden) 0f else 1f }
+                    .then(
+                        if (dragController != null) {
+                            Modifier
+                                .homeDropTarget(dragController, dragKey, DropTarget.HomeFolder(folder.id))
+                                .dropHoverHighlight(hovered = hovered, absorbs = true)
+                        } else {
+                            Modifier
+                        }
+                    )
             )
             Spacer(Modifier.height(3.dp))
             Text(
@@ -240,7 +278,7 @@ private fun PlacedHomeFolder(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.clearAndSetSemantics {}
+                modifier = Modifier.graphicsLayer { alpha = if (hidden) 0f else 1f }.clearAndSetSemantics {}
             )
         }
     }
@@ -368,3 +406,5 @@ fun HomeFolderIcon(
         }
     }
 }
+
+fun homeFolderDragKey(folderId: String) = "home-folder:$folderId"

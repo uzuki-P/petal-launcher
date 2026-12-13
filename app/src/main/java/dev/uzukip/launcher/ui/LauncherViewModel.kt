@@ -17,9 +17,13 @@ import dev.uzukip.launcher.model.CustomIconOverride
 import dev.uzukip.launcher.model.DockPage
 import dev.uzukip.launcher.model.DrawerCategory
 import dev.uzukip.launcher.model.DrawerFolder
+import dev.uzukip.launcher.model.DragSource
 import dev.uzukip.launcher.model.DrawerGridEntry
+import dev.uzukip.launcher.model.DropTarget
 import dev.uzukip.launcher.model.GestureAction
 import dev.uzukip.launcher.model.HomeFolderItem
+import dev.uzukip.launcher.model.HomeLayout
+import dev.uzukip.launcher.model.HomeLayoutOps
 import dev.uzukip.launcher.model.HomeShortcutItem
 import dev.uzukip.launcher.model.HomeWidgetItem
 import dev.uzukip.launcher.model.IconAppearanceConfig
@@ -779,6 +783,54 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             )
             prefsRepo.saveDockPages(withDockSlot(persisted.dockPages, pageIndex, slotIndex, null))
             showStatus("Moved to \"${target.name}\"")
+        }
+    }
+
+    /** Applies a home/dock drag and drop as one change to home items, folders and dock. */
+    fun applyHomeDrop(source: DragSource, target: DropTarget) {
+        viewModelScope.launch {
+            val persisted = prefsRepo.current()
+            val before = HomeLayout(persisted.homeShortcuts, persisted.homeFolders, persisted.dockPages)
+            val labels = uiState.value.allApps.associate { it.packageName to it.label }
+            val after = HomeLayoutOps.applyDrop(
+                layout = before,
+                source = source,
+                target = target,
+                labelOf = { pkg -> labels[pkg] ?: pkg },
+                dockColumns = uiState.value.settings.dockColumns.coerceIn(4, 7),
+                newId = { UUID.randomUUID().toString() }
+            ) ?: return@launch
+            if (after.folders != before.folders) prefsRepo.saveHomeFolders(after.folders)
+            if (after.shortcuts != before.shortcuts) prefsRepo.saveHomeShortcuts(after.shortcuts)
+            if (after.dockPages != before.dockPages) prefsRepo.saveDockPages(after.dockPages)
+            val grownFolder = after.folders.firstOrNull { folder ->
+                val old = before.folders.firstOrNull { it.id == folder.id }
+                old != null && folder.packageNames.size > old.packageNames.size
+            }
+            when {
+                after.folders.size > before.folders.size -> showStatus("Created folder")
+                grownFolder != null -> showStatus("Moved to \"${grownFolder.name}\"")
+            }
+        }
+    }
+
+    /** Puts a home folder into the first free dock slot, preferring [preferredPage]. */
+    fun moveHomeFolderToDock(folderId: String, preferredPage: Int = 0) {
+        viewModelScope.launch {
+            val persisted = prefsRepo.current()
+            val cols = uiState.value.settings.dockColumns.coerceIn(4, 7)
+            val pages = persisted.dockPages.ifEmpty { listOf(DockPage()) }
+            val pageOrder = listOf(preferredPage) + pages.indices.filter { it != preferredPage }
+            val free = pageOrder.firstNotNullOfOrNull { page ->
+                val slots = pages.getOrNull(page)?.slots.orEmpty()
+                (0 until cols).firstOrNull { slots.getOrNull(it) == null }?.let { page to it }
+            }
+            if (free == null) {
+                showStatus("Dock is full")
+                return@launch
+            }
+            applyHomeDrop(DragSource.HomeFolder(folderId), DropTarget.DockSlot(free.first, free.second))
+            showStatus("Moved folder to Dock")
         }
     }
 

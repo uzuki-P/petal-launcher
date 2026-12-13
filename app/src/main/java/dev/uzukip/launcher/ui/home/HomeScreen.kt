@@ -79,6 +79,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.uzukip.launcher.data.AppRepository
 import dev.uzukip.launcher.data.AppShortcutItem
+import androidx.compose.material.icons.outlined.Dock
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
+import dev.uzukip.launcher.model.DragSource
+import dev.uzukip.launcher.model.DropTarget
+import dev.uzukip.launcher.ui.drawer.FolderExternalDrag
 import dev.uzukip.launcher.model.AppCategory
 import dev.uzukip.launcher.model.AppInfo
 import dev.uzukip.launcher.model.CustomIconOverride
@@ -143,6 +150,8 @@ fun HomeScreen(
         { _, _, _, _ -> },
     onMoveDockAppIntoFolder: (pageIndex: Int, slotIndex: Int, folderId: String) -> Unit = { _, _, _ -> },
     onMoveDockFolderToHome: (folderId: String) -> Unit = {},
+    onMoveHomeFolderToDock: (folderId: String) -> Unit = {},
+    onApplyHomeDrop: (source: DragSource, target: DropTarget) -> Unit = { _, _ -> },
     onOpenDrawer: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSettingsRoute: (SettingsRoute) -> Unit = { onOpenSettings() },
@@ -203,6 +212,11 @@ fun HomeScreen(
     var editedSlot by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var actionDockApp by remember { mutableStateOf<Triple<AppInfo, Int, Int>?>(null) }
     var pickingFolderFor by remember { mutableStateOf<FolderTarget?>(null) }
+    val dragController = remember { HomeDragController() }
+    val latestApplyDrop by rememberUpdatedState(onApplyHomeDrop)
+    SideEffect {
+        dragController.onDrop = { payload, target -> latestApplyDrop(payload.source, target) }
+    }
     var namingFolderFor by remember { mutableStateOf<FolderTarget?>(null) }
     var gestureGuideState by remember { mutableStateOf(GestureGuideState()) }
     val hiddenPackages = remember(uiState.hiddenApps) {
@@ -407,6 +421,7 @@ fun HomeScreen(
                     .fillMaxWidth()
                     .weight(1f)
                     .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .homeDropCanvas(dragController)
             ) {
                 HomeWidgetCanvas(
                     widgets = uiState.homeWidgets,
@@ -433,7 +448,6 @@ fun HomeScreen(
                         onLaunchHomeShortcut(item)
                     },
                     onLongPressShortcut = { item ->
-                        hapticFeedback()
                         if (editingWidgetId != null) onExitWidgetEditMode()
                         actionHomeShortcut = item
                     },
@@ -443,7 +457,9 @@ fun HomeScreen(
                         onRemoveHomeShortcut(id)
                     },
                     onExitMoveMode = { movingShortcutId = null },
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    dragController = dragController,
+                    onHaptic = hapticFeedback
                 )
                 HomeFolderLayer(
                     folders = uiState.homeFolders.filterNot { it.inDock },
@@ -459,7 +475,6 @@ fun HomeScreen(
                         openHomeFolderId = folder.id
                     },
                     onLongPressFolder = { folder ->
-                        hapticFeedback()
                         if (editingWidgetId != null) onExitWidgetEditMode()
                         actionHomeFolder = folder
                     },
@@ -469,7 +484,9 @@ fun HomeScreen(
                         onDeleteHomeFolder(id)
                     },
                     onExitMoveMode = { movingFolderId = null },
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    dragController = dragController,
+                    onHaptic = hapticFeedback
                 )
             }
 
@@ -519,7 +536,6 @@ fun HomeScreen(
                                     else -> 0
                                 }
                                 val manageSlot = {
-                                    hapticFeedback()
                                     if (editingWidgetId != null) onExitWidgetEditMode()
                                     when {
                                         dockFolder != null -> actionHomeFolder = dockFolder
@@ -531,6 +547,10 @@ fun HomeScreen(
                                     app = app,
                                     folder = dockFolder,
                                     folderApps = dockFolderApps,
+                                    pageIndex = pageIndex,
+                                    slotIndex = slotIndex,
+                                    dragController = dragController,
+                                    onHaptic = hapticFeedback,
                                     slotNumber = slotIndex + 1,
                                     appRepository = appRepository,
                                     settings = settings,
@@ -580,6 +600,20 @@ fun HomeScreen(
             uiState = uiState,
             appRepository = appRepository,
             hiddenPackages = hiddenPackages
+        )
+
+        HomeDragOverlay(
+            controller = dragController,
+            iconSize = 52.dp,
+            icon = { payload, size ->
+                DragPayloadIcon(
+                    payload = payload,
+                    uiState = uiState,
+                    hiddenPackages = hiddenPackages,
+                    appRepository = appRepository,
+                    size = size
+                )
+            }
         )
     }
 
@@ -795,7 +829,33 @@ fun HomeScreen(
                     openHomeFolderId = null
                     onDeleteHomeFolder(folder.id)
                 },
-                onPickColor = { coloringHomeFolder = folder }
+                onPickColor = { coloringHomeFolder = folder },
+                externalDrag = object : FolderExternalDrag {
+                    override fun onDragOutStart(app: AppInfo, screenPointer: Offset, iconCenter: Offset?) {
+                        dragController.start(
+                            DragPayload(
+                                source = DragSource.FolderApp(folder.id, app.packageName),
+                                isFolder = false,
+                                sourceKey = "folder-app:${folder.id}:${app.packageName}",
+                                packageName = app.packageName
+                            ),
+                            screenPointer,
+                            iconCenter
+                        )
+                    }
+
+                    override fun onDragOutMove(screenPointer: Offset) = dragController.move(screenPointer)
+
+                    override fun onDragOutEnd() {
+                        dragController.end()
+                        openHomeFolderId = null
+                    }
+
+                    override fun onDragOutCancel() {
+                        dragController.cancel()
+                        openHomeFolderId = null
+                    }
+                }
             )
         }
     }
@@ -814,12 +874,12 @@ fun HomeScreen(
             onRename = { renamingHomeFolder = folder },
             onAddApps = { addingAppsHomeFolderId = folder.id },
             onMoveIcon = {
-                if (folder.inDock) onMoveDockFolderToHome(folder.id) else movingFolderId = folder.id
+                if (folder.inDock) onMoveDockFolderToHome(folder.id) else onMoveHomeFolderToDock(folder.id)
             },
             onDelete = { onDeleteHomeFolder(folder.id) },
             onPickColor = { coloringHomeFolder = folder },
-            moveLabel = if (folder.inDock) "Move to home" else "Move folder",
-            moveIcon = if (folder.inDock) Icons.Rounded.AddToHomeScreen else Icons.Outlined.OpenWith,
+            moveLabel = if (folder.inDock) "Move to home" else "Move to dock",
+            moveIcon = if (folder.inDock) Icons.Rounded.AddToHomeScreen else Icons.Outlined.Dock,
             subtitle = if (folder.inDock) "Dock folder" else "Home folder"
         )
     }
@@ -940,7 +1000,6 @@ fun HomeScreen(
                 onRenameApp = { newLabel -> onRenameApp(app.packageName, newLabel) },
                 onEditAppIcon = { override -> onEditAppIcon(app.packageName, override) },
                 onAddToFolder = { pickingFolderFor = FolderTarget.HomeApp(item.id, app) },
-                onMoveIcon = { movingShortcutId = item.id },
                 onRemoveFromHome = { onRemoveHomeShortcut(item.id) },
                 onRequestHideApp = { onRequestHideApp(app) },
                 onOpenAppInfo = { onOpenAppInfo(app.packageName) },
@@ -1083,8 +1142,15 @@ private fun DockSlot(
     badgeCount: Int = 0,
     onClick: () -> Unit,
     onManage: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    pageIndex: Int = 0,
+    slotIndex: Int = 0,
+    dragController: HomeDragController? = null,
+    onHaptic: () -> Unit = {}
 ) {
+    val dragKey = dockDragKey(pageIndex, slotIndex)
+    val hovered = dragController?.hoverKey == dragKey
+    val hidden = dragController?.isHidden(dragKey) == true
     val dockCols = settings.dockColumns.coerceIn(4, 7)
     val maxForCols = when {
         dockCols >= 7 -> 42
@@ -1096,11 +1162,35 @@ private fun DockSlot(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(
-                role = Role.Button,
-                onClick = onClick,
-                onLongClick = onManage,
-                onLongClickLabel = "Manage dock slot"
+            .then(
+                if (dragController != null) {
+                    Modifier.homeDragSource(
+                        controller = dragController,
+                        payload = {
+                            if (app == null && folder == null) {
+                                null
+                            } else {
+                                DragPayload(
+                                    source = DragSource.DockSlot(pageIndex, slotIndex),
+                                    isFolder = folder != null,
+                                    sourceKey = dragKey,
+                                    packageName = app?.packageName,
+                                    folderId = folder?.id
+                                )
+                            }
+                        },
+                        onTap = onClick,
+                        onLongPress = onManage,
+                        onLongPressHaptic = onHaptic
+                    )
+                } else {
+                    Modifier.combinedClickable(
+                        role = Role.Button,
+                        onClick = onClick,
+                        onLongClick = onManage,
+                        onLongClickLabel = "Manage dock slot"
+                    )
+                }
             )
             .semantics { contentDescription = description },
         contentAlignment = Alignment.TopCenter
@@ -1112,39 +1202,58 @@ private fun DockSlot(
                 .clearAndSetSemantics {},
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (folder != null) {
-                HomeFolderIcon(
-                    folder = folder,
-                    apps = folderApps,
-                    appRepository = appRepository,
-                    settings = settings,
-                    size = iconSize,
-                    badgeCount = badgeCount
-                )
-            } else if (app != null) {
-                AdaptiveAppIcon(
-                    app = app,
-                    appRepository = appRepository,
-                    appearance = settings.iconAppearance,
-                    size = iconSize,
-                    badgeCount = badgeCount,
-                    showBadgeCount = settings.showNotificationCount
-                )
-            } else {
-                Box(Modifier.size(iconSize), contentAlignment = Alignment.Center) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .background(Color.White.copy(alpha = 0.05f), CircleShape)
-                            .border(1.dp, GlassColors.TextSecondary.copy(alpha = 0.24f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = GlassColors.TextSecondary
-                        )
+            Box(
+                modifier = Modifier
+                    .graphicsLayer { alpha = if (hidden) 0f else 1f }
+                    .then(
+                        if (dragController != null) {
+                            Modifier
+                                .homeDropTarget(
+                                    controller = dragController,
+                                    key = dragKey,
+                                    target = DropTarget.DockSlot(pageIndex, slotIndex),
+                                    occupiedByApp = app != null || folder != null
+                                )
+                                .dropHoverHighlight(hovered = hovered, absorbs = app != null || folder != null)
+                        } else {
+                            Modifier
+                        }
+                    )
+            ) {
+                if (folder != null) {
+                    HomeFolderIcon(
+                        folder = folder,
+                        apps = folderApps,
+                        appRepository = appRepository,
+                        settings = settings,
+                        size = iconSize,
+                        badgeCount = badgeCount
+                    )
+                } else if (app != null) {
+                    AdaptiveAppIcon(
+                        app = app,
+                        appRepository = appRepository,
+                        appearance = settings.iconAppearance,
+                        size = iconSize,
+                        badgeCount = badgeCount,
+                        showBadgeCount = settings.showNotificationCount
+                    )
+                } else {
+                    Box(Modifier.size(iconSize), contentAlignment = Alignment.Center) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .background(Color.White.copy(alpha = 0.05f), CircleShape)
+                                .border(1.dp, GlassColors.TextSecondary.copy(alpha = 0.24f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = GlassColors.TextSecondary
+                            )
+                        }
                     }
                 }
             }
@@ -1295,6 +1404,42 @@ private fun HomeBottomSheet(
                 .then(if (fullHeight) Modifier.fillMaxHeight(0.92f) else Modifier)
                 .padding(bottom = 8.dp),
             content = content
+        )
+    }
+}
+
+fun dockDragKey(pageIndex: Int, slotIndex: Int) = "dock:$pageIndex:$slotIndex"
+
+/** Icon drawn under the finger and in drop animations. */
+@Composable
+private fun DragPayloadIcon(
+    payload: DragPayload,
+    uiState: LauncherUiState,
+    hiddenPackages: Set<String>,
+    appRepository: AppRepository,
+    size: Dp
+) {
+    val settings = uiState.settings
+    val folder = payload.folderId?.let { id -> uiState.homeFolders.firstOrNull { it.id == id } }
+    if (folder != null) {
+        HomeFolderIcon(
+            folder = folder,
+            apps = folder.packageNames.filterNot { it in hiddenPackages }.mapNotNull { uiState.resolveApp(it) },
+            appRepository = appRepository,
+            settings = settings,
+            size = size
+        )
+        return
+    }
+    val packageName = payload.packageName
+    val app = uiState.resolveApp(packageName)
+    if (app != null) {
+        AdaptiveAppIcon(app = app, appRepository = appRepository, appearance = settings.iconAppearance, size = size)
+    } else {
+        Box(
+            modifier = Modifier
+                .size(size)
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape)
         )
     }
 }

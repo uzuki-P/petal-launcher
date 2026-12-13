@@ -659,6 +659,8 @@ class MainActivity : FragmentActivity() {
                 onCreateDockFolder = viewModel::createDockFolder,
                 onMoveDockAppIntoFolder = viewModel::moveDockAppIntoFolder,
                 onMoveDockFolderToHome = viewModel::moveDockFolderToHome,
+                onMoveHomeFolderToDock = { id -> viewModel.moveHomeFolderToDock(id) },
+                onApplyHomeDrop = viewModel::applyHomeDrop,
                 onOpenDrawer = {
                     editingWidgetId = null
                     viewModel.openDrawer()
