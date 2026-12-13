@@ -60,6 +60,10 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.compose.runtime.SideEffect
+import dev.uzukip.launcher.ui.home.DragPayloadIcon
+import dev.uzukip.launcher.ui.home.HomeDragController
+import dev.uzukip.launcher.ui.home.HomeDragOverlay
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
@@ -602,6 +606,22 @@ class MainActivity : FragmentActivity() {
             }
         }
 
+        // One drag controller for home and drawer, so a drawer icon can be carried onto home.
+        val iconDragController = remember { HomeDragController() }
+        SideEffect {
+            iconDragController.onHandOffToHome = {
+                // Slide the drawer away under the finger; it closes for real when the drag ends.
+                coroutineScope.launch {
+                    drawerProgress.animateTo(0f, tween(durationMillis = 220))
+                }
+            }
+            iconDragController.onDragFinished = { handedOff ->
+                if (handedOff && viewModel.uiState.value.activeOverlay == LauncherOverlay.DRAWER) {
+                    closeOverlay()
+                }
+            }
+        }
+
         val otherOverlayActive = activeOverlay == LauncherOverlay.SETTINGS ||
             activeOverlay == LauncherOverlay.HIDDEN_VAULT
         val otherOverlayHomeAlpha = animateFloatAsState(
@@ -661,6 +681,7 @@ class MainActivity : FragmentActivity() {
                 onMoveDockFolderToHome = viewModel::moveDockFolderToHome,
                 onMoveHomeFolderToDock = { id -> viewModel.moveHomeFolderToDock(id) },
                 onApplyHomeDrop = viewModel::applyHomeDrop,
+                externalDragController = iconDragController,
                 onOpenDrawer = {
                     editingWidgetId = null
                     viewModel.openDrawer()
@@ -808,9 +829,27 @@ class MainActivity : FragmentActivity() {
                         scrimAlphaMultiplier = currentDrawerProgress,
                         contentAlpha = currentDrawerProgress,
                         contentTranslationY = { (1f - currentDrawerProgress()) * drawerContentTravelPx },
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.fillMaxSize(),
+                        dragController = iconDragController
                     )
                 }
+            }
+
+            Box(Modifier.fillMaxSize().zIndex(1.5f)) {
+                val hiddenPackages = remember(uiState.hiddenApps) { uiState.hiddenApps.map { it.packageName }.toSet() }
+                HomeDragOverlay(
+                    controller = iconDragController,
+                    iconSize = 52.dp,
+                    icon = { payload, size ->
+                        DragPayloadIcon(
+                            payload = payload,
+                            uiState = uiState,
+                            hiddenPackages = hiddenPackages,
+                            appRepository = appRepository,
+                            size = size
+                        )
+                    }
+                )
             }
 
             LauncherLayer(activeOverlay == LauncherOverlay.HIDDEN_VAULT) {

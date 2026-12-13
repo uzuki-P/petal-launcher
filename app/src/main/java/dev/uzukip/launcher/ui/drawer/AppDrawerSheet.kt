@@ -9,6 +9,19 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.zIndex
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.runtime.SideEffect
+import androidx.compose.animation.core.tween
+import dev.uzukip.launcher.model.DragSource
+import dev.uzukip.launcher.model.DropTarget
+import dev.uzukip.launcher.ui.home.DragLayer
+import dev.uzukip.launcher.ui.home.DragPayload
+import dev.uzukip.launcher.ui.home.HomeDragController
+import dev.uzukip.launcher.ui.home.drawerHandOffZone
+import dev.uzukip.launcher.ui.home.dropHoverHighlight
+import dev.uzukip.launcher.ui.home.homeDragSource
+import dev.uzukip.launcher.ui.home.homeDropTarget
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -211,7 +224,8 @@ fun AppDrawerSheet(
     contentAlpha: () -> Float = { 1f },
     contentTranslationY: () -> Float = { 0f },
     contentScale: Float = 1f,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    dragController: HomeDragController? = null
 ) {
     val showCategoryBar = uiState.settings.showCategoryBar
     val barPosition = uiState.settings.categoryBarPosition
@@ -293,6 +307,46 @@ fun AppDrawerSheet(
         onHapticFeedback()
         focusManager.clearFocus()
         actionApp = app to folderId
+    }
+    // Used from drag-aware tiles, which already gave haptic feedback when the long press fired.
+    val openAppActionsQuiet: (AppInfo, String?) -> Unit = { app, folderId ->
+        focusManager.clearFocus()
+        actionApp = app to folderId
+    }
+
+    // Reorder by drag in a category that is still auto-sorted waits for the protection prompt.
+    var pendingDragReorder by remember { mutableStateOf<Triple<DrawerCategory, String, String>?>(null) }
+    if (dragController != null) {
+        val latestAddToFolder by rememberUpdatedState(onAddAppToFolder)
+        val latestReorder by rememberUpdatedState(onReorderCategoryEntryById)
+        val customOrdered by rememberUpdatedState(uiState.customOrderedCategoryIds)
+        val allCategories by rememberUpdatedState(uiState.settings.allDrawerCategories)
+        SideEffect {
+            dragController.onDrawerDrop = { payload, target ->
+                when (target) {
+                    is DropTarget.DrawerFolder -> (payload.source as? DragSource.DrawerApp)?.let {
+                        latestAddToFolder(target.folderId, it.packageName)
+                    }
+                    is DropTarget.DrawerEntry -> {
+                        val fromKey = when (val source = payload.source) {
+                            is DragSource.DrawerApp -> source.orderKey
+                            is DragSource.DrawerFolder -> source.orderKey
+                            else -> null
+                        }
+                        if (fromKey != null && fromKey != target.orderKey) {
+                            if (target.categoryId in customOrdered) {
+                                latestReorder(target.categoryId, fromKey, target.orderKey)
+                            } else {
+                                allCategories.firstOrNull { it.id == target.categoryId }?.let { cat ->
+                                    pendingDragReorder = Triple(cat, fromKey, target.orderKey)
+                                }
+                            }
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        }
     }
 
     LaunchedEffect(uiState.focusSearchOnOpen) {
@@ -507,13 +561,13 @@ fun AppDrawerSheet(
                     primaryText = drawerPrimaryText,
                     secondaryText = drawerSecondaryText,
                     onLaunchApp = onLaunchApp,
-                    onAppActions = { app -> openAppActions(app, null) },
+                    onAppActions = { app -> openAppActionsQuiet(app, null) },
                     onOpenFolder = { folder -> openFolderId = folder.id },
-                    onFolderActions = { folder ->
-                        onHapticFeedback()
-                        actionFolder = folder
-                    },
-                    onTapEntryInReorder = {}
+                    onFolderActions = { folder -> actionFolder = folder },
+                    onTapEntryInReorder = {},
+                    dragController = dragController,
+                    dragCategoryId = null,
+                    onHaptic = onHapticFeedback
                 )
             } else if (!showCategoryBar) {
                 DrawerGrid(
@@ -546,13 +600,13 @@ fun AppDrawerSheet(
                     primaryText = drawerPrimaryText,
                     secondaryText = drawerSecondaryText,
                     onLaunchApp = onLaunchApp,
-                    onAppActions = { app -> openAppActions(app, null) },
+                    onAppActions = { app -> openAppActionsQuiet(app, null) },
                     onOpenFolder = { folder -> openFolderId = folder.id },
-                    onFolderActions = { folder ->
-                        onHapticFeedback()
-                        actionFolder = folder
-                    },
-                    onTapEntryInReorder = {}
+                    onFolderActions = { folder -> actionFolder = folder },
+                    onTapEntryInReorder = {},
+                    dragController = dragController,
+                    dragCategoryId = null,
+                    onHaptic = onHapticFeedback
                 )
             } else {
                 HorizontalPager(
@@ -613,12 +667,12 @@ fun AppDrawerSheet(
                         primaryText = drawerPrimaryText,
                         secondaryText = drawerSecondaryText,
                         onLaunchApp = onLaunchApp,
-                        onAppActions = { app -> openAppActions(app, null) },
+                        onAppActions = { app -> openAppActionsQuiet(app, null) },
                         onOpenFolder = { folder -> openFolderId = folder.id },
-                        onFolderActions = { folder ->
-                            onHapticFeedback()
-                            actionFolder = folder
-                        },
+                        onFolderActions = { folder -> actionFolder = folder },
+                        dragController = dragController,
+                        dragCategoryId = category.id,
+                        onHaptic = onHapticFeedback,
                         onTapEntryInReorder = { key ->
                             val current = selectedMoveKey
                             when {
@@ -638,6 +692,14 @@ fun AppDrawerSheet(
 
 
     Box(modifier = modifier.fillMaxSize()) {
+        if (dragController != null) {
+            DrawerHandOffStrip(
+                controller = dragController,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .zIndex(3f)
+            )
+        }
         // Full-screen scrim fades smoothly edge-to-edge without any hard translating box border.
         Box(
             modifier = Modifier
@@ -953,6 +1015,18 @@ fun AppDrawerSheet(
                 }
             )
         }
+    }
+
+    pendingDragReorder?.let { (category, fromKey, toKey) ->
+        CustomSortProtectionDialog(
+            categoryLabel = category.label,
+            onDismiss = { pendingDragReorder = null },
+            onConfirmCustomOrder = {
+                pendingDragReorder = null
+                // Saving the moved order also switches the category to custom order.
+                onReorderCategoryEntryById(category.id, fromKey, toKey)
+            }
+        )
     }
 
     // Smart Launcher-style Custom Sort Protection Dialog
@@ -1330,7 +1404,11 @@ private fun DrawerGrid(
     onAppActions: (AppInfo) -> Unit,
     onOpenFolder: (DrawerFolder) -> Unit,
     onFolderActions: (DrawerFolder) -> Unit,
-    onTapEntryInReorder: (String) -> Unit
+    onTapEntryInReorder: (String) -> Unit,
+    dragController: HomeDragController? = null,
+    /** Category of this page, for drag-to-reorder; null where reordering does not apply. */
+    dragCategoryId: String? = null,
+    onHaptic: () -> Unit = {}
 ) {
     val gridState = rememberLazyGridState()
     val badgeCounts = if (settings.showNotificationBadges) {
@@ -1408,22 +1486,49 @@ private fun DrawerGrid(
                         when (entry) {
                             is DrawerGridEntry.AppEntry -> {
                                 val app = entry.app
+                                val dragKey = drawerDragKey(entry.orderKey)
+                                val hidden = dragController?.isHidden(dragKey) == true
+                                val hovered = dragController?.hoverKey == dragKey
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
                                         .then(tileHighlight)
-                                        .combinedClickable(
-                                            role = Role.Button,
-                                            onClick = {
-                                                if (isReordering) onTapEntryInReorder(entry.orderKey)
-                                                else onLaunchApp(app)
-                                            },
-                                            onLongClick = {
-                                                if (isReordering) onTapEntryInReorder(entry.orderKey)
-                                                else onAppActions(app)
-                                            },
-                                            onLongClickLabel = "App actions"
+                                        .then(
+                                            if (dragController != null && !isReordering) {
+                                                Modifier.homeDragSource(
+                                                    controller = dragController,
+                                                    payload = {
+                                                        DragPayload(
+                                                            source = DragSource.DrawerApp(app.packageName, dragCategoryId, entry.orderKey),
+                                                            isFolder = false,
+                                                            sourceKey = dragKey,
+                                                            packageName = app.packageName
+                                                        )
+                                                    },
+                                                    onTap = { onLaunchApp(app) },
+                                                    onLongPress = { onAppActions(app) },
+                                                    onLongPressHaptic = onHaptic
+                                                )
+                                            } else {
+                                                Modifier.combinedClickable(
+                                                    role = Role.Button,
+                                                    onClick = {
+                                                        if (isReordering) onTapEntryInReorder(entry.orderKey)
+                                                        else onLaunchApp(app)
+                                                    },
+                                                    onLongClick = {
+                                                        if (isReordering) {
+                                                            onTapEntryInReorder(entry.orderKey)
+                                                        } else {
+                                                            onHaptic()
+                                                            onAppActions(app)
+                                                        }
+                                                    },
+                                                    onLongClickLabel = "App actions"
+                                                )
+                                            }
                                         )
+                                        .graphicsLayer { alpha = if (hidden) 0f else 1f }
                                         .semantics { contentDescription = app.label },
                                     contentAlignment = Alignment.TopCenter
                                 ) {
@@ -1446,7 +1551,19 @@ private fun DrawerGrid(
                                             size = iconSize,
                                             badgeCount = appBadge,
                                             showBadgeCount = settings.showNotificationCount,
-                                            highlightNew = settings.highlightNewApps && app.isNewlyInstalled(nowMs)
+                                            highlightNew = settings.highlightNewApps && app.isNewlyInstalled(nowMs),
+                                            modifier = if (dragController != null && dragCategoryId != null) {
+                                                Modifier
+                                                    .homeDropTarget(
+                                                        controller = dragController,
+                                                        key = dragKey,
+                                                        target = DropTarget.DrawerEntry(dragCategoryId, entry.orderKey),
+                                                        layer = DragLayer.DRAWER
+                                                    )
+                                                    .dropHoverHighlight(hovered = hovered, absorbs = false)
+                                            } else {
+                                                Modifier
+                                            }
                                         )
                                         if (settings.showDrawerLabels) {
                                             Spacer(Modifier.height(3.dp))
@@ -1487,9 +1604,19 @@ private fun DrawerGrid(
                                         else onOpenFolder(entry.folder)
                                     },
                                     onLongClick = {
-                                        if (isReordering) onTapEntryInReorder(entry.orderKey)
-                                        else onFolderActions(entry.folder)
-                                    }
+                                        if (isReordering) {
+                                            onTapEntryInReorder(entry.orderKey)
+                                        } else {
+                                            onHaptic()
+                                            onFolderActions(entry.folder)
+                                        }
+                                    },
+                                    dragController = if (isReordering) null else dragController,
+                                    dragKey = drawerDragKey(entry.orderKey),
+                                    dragCategoryId = dragCategoryId,
+                                    orderKey = entry.orderKey,
+                                    onDragLongPress = { onFolderActions(entry.folder) },
+                                    onHaptic = onHaptic
                                 )
                             }
                         }
@@ -1519,9 +1646,18 @@ private fun FolderTile(
     useShadow: Boolean,
     highlightModifier: Modifier,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    dragController: HomeDragController? = null,
+    dragKey: String = "",
+    dragCategoryId: String? = null,
+    orderKey: String = "",
+    onDragLongPress: () -> Unit = onLongClick,
+    onHaptic: () -> Unit = {}
 ) {
     val scheme = MaterialTheme.colorScheme
+    val hidden = dragController?.isHidden(dragKey) == true
+    val hovered = dragController?.hoverKey == dragKey
+    val entryHovered = dragController?.hoverKey == "$dragKey:entry"
     val iconSize = settings.drawerIconSizeDp.coerceIn(40, 64).dp
     val labelFontSize = settings.drawerLabelSizeSp.coerceIn(10, 16).sp
     val labelLines = if (settings.drawerTwoLineLabels) 2 else 1
@@ -1576,12 +1712,32 @@ private fun FolderTile(
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
             .then(highlightModifier)
-            .combinedClickable(
-                role = Role.Button,
-                onClick = onClick,
-                onLongClick = onLongClick,
-                onLongClickLabel = "Folder actions"
+            .then(
+                if (dragController != null) {
+                    Modifier.homeDragSource(
+                        controller = dragController,
+                        payload = {
+                            DragPayload(
+                                source = DragSource.DrawerFolder(folder.id, dragCategoryId, orderKey),
+                                isFolder = true,
+                                sourceKey = dragKey,
+                                folderId = folder.id
+                            )
+                        },
+                        onTap = onClick,
+                        onLongPress = onDragLongPress,
+                        onLongPressHaptic = onHaptic
+                    )
+                } else {
+                    Modifier.combinedClickable(
+                        role = Role.Button,
+                        onClick = onClick,
+                        onLongClick = onLongClick,
+                        onLongClickLabel = "Folder actions"
+                    )
+                }
             )
+            .graphicsLayer { alpha = if (hidden) 0f else 1f }
             .semantics { contentDescription = "${folder.name} folder" },
         contentAlignment = Alignment.TopCenter
     ) {
@@ -1593,7 +1749,30 @@ private fun FolderTile(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
-                modifier = tileContainerModifier,
+                modifier = Modifier
+                    .then(
+                        if (dragController != null) {
+                            // An app dropped here goes inside; a folder dropped here swaps places.
+                            Modifier
+                                .homeDropTarget(dragController, dragKey, DropTarget.DrawerFolder(folder.id), layer = DragLayer.DRAWER)
+                                .then(
+                                    if (dragCategoryId != null) {
+                                        Modifier.homeDropTarget(
+                                            dragController,
+                                            "$dragKey:entry",
+                                            DropTarget.DrawerEntry(dragCategoryId, orderKey),
+                                            layer = DragLayer.DRAWER
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .dropHoverHighlight(hovered = hovered || entryHovered, absorbs = hovered)
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .then(tileContainerModifier),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -2029,4 +2208,49 @@ private fun CategoryIconPickerDialog(
             TextButton(onClick = onDismiss) { Text("Close") }
         }
     )
+}
+
+fun drawerDragKey(orderKey: String) = "drawer:$orderKey"
+
+/** Strip at the top of the drawer: hover a dragged app over it to continue on the home screen. */
+@Composable
+private fun DrawerHandOffStrip(controller: HomeDragController, modifier: Modifier = Modifier) {
+    val visible = controller.isDragging &&
+        controller.activeLayer == DragLayer.DRAWER &&
+        controller.payload?.source is DragSource.DrawerApp
+    val appear by animateFloatAsState(if (visible) 1f else 0f, tween(160), label = "handOffStrip")
+    if (appear <= 0.01f) return
+    val scheme = MaterialTheme.colorScheme
+    val hot = controller.hoverHandOff
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .height(64.dp)
+            .graphicsLayer {
+                alpha = appear
+                translationY = (1f - appear) * -24.dp.toPx()
+            }
+            .drawerHandOffZone(controller)
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (hot) scheme.primaryContainer else scheme.surfaceContainerHighest.copy(alpha = 0.92f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Home,
+                contentDescription = null,
+                tint = if (hot) scheme.onPrimaryContainer else scheme.onSurface
+            )
+            Text(
+                text = "Drop on Home",
+                style = MaterialTheme.typography.titleSmall,
+                color = if (hot) scheme.onPrimaryContainer else scheme.onSurface
+            )
+        }
+    }
 }

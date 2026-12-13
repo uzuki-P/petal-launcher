@@ -13,6 +13,10 @@ sealed interface DragSource {
     data class HomeFolder(val folderId: String) : DragSource
     data class DockSlot(val page: Int, val slot: Int) : DragSource
     data class FolderApp(val folderId: String, val packageName: String) : DragSource
+    /** An app in the drawer; dropping it elsewhere copies it, the drawer keeps it. */
+    data class DrawerApp(val packageName: String, val categoryId: String?, val orderKey: String) : DragSource
+    /** A drawer folder; it can only be reordered inside its category. */
+    data class DrawerFolder(val folderId: String, val categoryId: String?, val orderKey: String) : DragSource
 }
 
 /** Where a dragged icon was released. */
@@ -23,6 +27,9 @@ sealed interface DropTarget {
     /** Another placed home app: dropping an app here makes a folder of the two. */
     data class HomeApp(val shortcutId: String) : DropTarget
     data class DockSlot(val page: Int, val slot: Int) : DropTarget
+    /** Drawer-only targets, handled by the drawer rather than [HomeLayoutOps]. */
+    data class DrawerFolder(val folderId: String) : DropTarget
+    data class DrawerEntry(val categoryId: String, val orderKey: String) : DropTarget
 }
 
 object HomeLayoutOps {
@@ -81,6 +88,8 @@ object HomeLayoutOps {
                 }
                 Moving.App(source.packageName, null)
             }
+            is DragSource.DrawerApp -> Moving.App(source.packageName, null)
+            is DragSource.DrawerFolder -> return null
         }
 
         if (moving is Moving.Folder &&
@@ -89,6 +98,8 @@ object HomeLayoutOps {
 
         // 2. Put it where it was dropped.
         when (target) {
+            is DropTarget.DrawerFolder, is DropTarget.DrawerEntry -> return null
+
             is DropTarget.HomeCanvas -> {
                 val col = target.col
                 val row = target.row

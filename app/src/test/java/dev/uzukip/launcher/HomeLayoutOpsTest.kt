@@ -95,4 +95,25 @@ class HomeLayoutOpsTest {
         assertNull(drop(HomeLayout(emptyList(), emptyList(), dock), DragSource.DockSlot(0, 0), DropTarget.DockSlot(0, 0)))
         assertNotNull(drop(HomeLayout(listOf(pinned), emptyList(), dock), DragSource.HomeShortcut("p1"), DropTarget.HomeCanvas(3, 3)))
     }
+
+    @Test
+    fun drawerAppCopiesOntoCanvasAndDock() {
+        val start = HomeLayout(emptyList(), listOf(tools), dock)
+        val onCanvas = drop(start, DragSource.DrawerApp("maps", "travel", "maps"), DropTarget.HomeCanvas(4, 5))!!
+        val placed = onCanvas.shortcuts.single()
+        assertEquals("maps", placed.packageName)
+        assertEquals(4 to 5, placed.col to placed.row)
+        assertEquals(start.dockPages, onCanvas.dockPages)
+
+        val inDock = drop(start, DragSource.DrawerApp("maps", null, "maps"), DropTarget.DockSlot(0, 2))!!
+        assertEquals(listOf("cam", "gal", "maps", null, null), inDock.dockPages[0].slots)
+        assertEquals(listOf("set", "con", "maps"), drop(start, DragSource.DrawerApp("maps", null, "maps"), DropTarget.HomeFolder("f1"))!!.folders.single().packageNames)
+    }
+
+    @Test
+    fun drawerOnlySourcesAndTargetsAreNotHomeDrops() {
+        val start = HomeLayout(listOf(camHome), listOf(tools), dock)
+        assertNull(drop(start, DragSource.DrawerFolder("d1", "travel", "folder:d1"), DropTarget.HomeCanvas(0, 0)))
+        assertNull(drop(start, DragSource.HomeShortcut("s1"), DropTarget.DrawerFolder("d1")))
+    }
 }

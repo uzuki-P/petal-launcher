@@ -152,6 +152,8 @@ fun HomeScreen(
     onMoveDockFolderToHome: (folderId: String) -> Unit = {},
     onMoveHomeFolderToDock: (folderId: String) -> Unit = {},
     onApplyHomeDrop: (source: DragSource, target: DropTarget) -> Unit = { _, _ -> },
+    /** Shared with the drawer; when given, the caller draws the drag overlay above both. */
+    externalDragController: HomeDragController? = null,
     onOpenDrawer: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSettingsRoute: (SettingsRoute) -> Unit = { onOpenSettings() },
@@ -212,7 +214,8 @@ fun HomeScreen(
     var editedSlot by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var actionDockApp by remember { mutableStateOf<Triple<AppInfo, Int, Int>?>(null) }
     var pickingFolderFor by remember { mutableStateOf<FolderTarget?>(null) }
-    val dragController = remember { HomeDragController() }
+    val ownDragController = remember { HomeDragController() }
+    val dragController = externalDragController ?: ownDragController
     val latestApplyDrop by rememberUpdatedState(onApplyHomeDrop)
     SideEffect {
         dragController.onDrop = { payload, target -> latestApplyDrop(payload.source, target) }
@@ -602,19 +605,21 @@ fun HomeScreen(
             hiddenPackages = hiddenPackages
         )
 
-        HomeDragOverlay(
-            controller = dragController,
-            iconSize = 52.dp,
-            icon = { payload, size ->
-                DragPayloadIcon(
-                    payload = payload,
-                    uiState = uiState,
-                    hiddenPackages = hiddenPackages,
-                    appRepository = appRepository,
-                    size = size
-                )
-            }
-        )
+        if (externalDragController == null) {
+            HomeDragOverlay(
+                controller = dragController,
+                iconSize = 52.dp,
+                icon = { payload, size ->
+                    DragPayloadIcon(
+                        payload = payload,
+                        uiState = uiState,
+                        hiddenPackages = hiddenPackages,
+                        appRepository = appRepository,
+                        size = size
+                    )
+                }
+            )
+        }
     }
 
     if (showHomeMenu) {
@@ -1412,7 +1417,7 @@ fun dockDragKey(pageIndex: Int, slotIndex: Int) = "dock:$pageIndex:$slotIndex"
 
 /** Icon drawn under the finger and in drop animations. */
 @Composable
-private fun DragPayloadIcon(
+internal fun DragPayloadIcon(
     payload: DragPayload,
     uiState: LauncherUiState,
     hiddenPackages: Set<String>,
@@ -1420,7 +1425,17 @@ private fun DragPayloadIcon(
     size: Dp
 ) {
     val settings = uiState.settings
-    val folder = payload.folderId?.let { id -> uiState.homeFolders.firstOrNull { it.id == id } }
+    val folder = payload.folderId?.let { id ->
+        uiState.homeFolders.firstOrNull { it.id == id }
+            ?: uiState.drawerFolders.firstOrNull { it.id == id }?.let { drawerFolder ->
+                HomeFolderItem(
+                    id = drawerFolder.id,
+                    name = drawerFolder.name,
+                    packageNames = drawerFolder.packageNames,
+                    customColor = drawerFolder.customColor
+                )
+            }
+    }
     if (folder != null) {
         HomeFolderIcon(
             folder = folder,

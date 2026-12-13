@@ -78,7 +78,17 @@ data class IconFlight(
     val kind: FlightKind
 )
 
-private data class RegisteredTarget(val rect: Rect, val target: DropTarget, val acceptsFolders: Boolean)
+/** Which surface a drop target belongs to; only the surface the drag is over is hit-tested. */
+enum class DragLayer { HOME, DRAWER }
+
+private class RegisteredTarget(
+    var coords: LayoutCoordinates,
+    var target: DropTarget,
+    val layer: DragLayer
+) {
+    /** Read live: home shifts while the drawer opens or hands a drag over. */
+    fun rect(): Rect? = if (coords.isAttached) coords.screenRect() else null
+}
 
 /**
  * Shared state for dragging icons around the home screen and dock. All positions are in screen
@@ -106,36 +116,71 @@ class HomeDragController {
     private var grabOffset = Offset.Zero
     private var originCenter: Offset? = null
     private val targets = mutableMapOf<String, RegisteredTarget>()
-    private val sourceRects = mutableMapOf<String, Rect>()
-    private var canvasRect: Rect? = null
+    private var canvasCoords: LayoutCoordinates? = null
+    private val canvasRect: Rect? get() = canvasCoords?.takeIf { it.isAttached }?.screenRect()
+    private var handOffCoords: LayoutCoordinates? = null
     private var nextFlightId = 0L
 
+    /** Surface the current drag is over. Drags from the drawer start on [DragLayer.DRAWER]. */
+    var activeLayer by mutableStateOf(DragLayer.HOME)
+        private set
+
+    /** True while a drawer drag hovers the "drop on Home" strip, just before it hands over. */
+    var hoverHandOff by mutableStateOf(false)
+        private set
+
+    /** Home, dock and folder drops. */
     var onDrop: (DragPayload, DropTarget) -> Unit = { _, _ -> }
+
+    /** Drops on drawer folders and drawer entries. */
+    var onDrawerDrop: (DragPayload, DropTarget) -> Unit = { _, _ -> }
+
+    /** A drawer drag moved onto Home: the drawer should fade out but stay alive. */
+    var onHandOffToHome: () -> Unit = {}
+
+    /** Called after every drop or cancel, with whether the drag had been handed to Home. */
+    var onDragFinished: (handedOff: Boolean) -> Unit = {}
+
+    private var handedOff = false
 
     val isDragging: Boolean get() = payload != null
 
     fun isHidden(key: String): Boolean = payload?.sourceKey == key || key in hiddenKeys
 
-    internal fun registerTarget(key: String, rect: Rect, target: DropTarget, acceptsFolders: Boolean) {
-        targets[key] = RegisteredTarget(rect, target, acceptsFolders)
-        sourceRects[key] = rect
+    internal fun registerTarget(key: String, coords: LayoutCoordinates, target: DropTarget, layer: DragLayer) {
+        val existing = targets[key]
+        if (existing != null && existing.layer == layer) {
+            existing.coords = coords
+            existing.target = target
+        } else {
+            targets[key] = RegisteredTarget(coords, target, layer)
+        }
     }
 
     internal fun unregisterTarget(key: String) {
         targets.remove(key)
-        sourceRects.remove(key)
     }
 
-    internal fun registerCanvas(rect: Rect) {
-        canvasRect = rect
+    internal fun registerCanvas(coords: LayoutCoordinates) {
+        canvasCoords = coords
+    }
+
+    internal fun registerHandOffZone(coords: LayoutCoordinates?) {
+        handOffCoords = coords
     }
 
     /** Starts a drag. [iconCenter] is where the icon was drawn, so it does not jump under the finger. */
     fun start(payload: DragPayload, screenPointer: Offset, iconCenter: Offset? = null) {
-        val center = iconCenter ?: sourceRects[payload.sourceKey]?.iconCenter()
+        val center = iconCenter ?: targets[payload.sourceKey]?.rect()?.iconCenter()
         originCenter = center
         grabOffset = if (center != null) screenPointer - center else Offset.Zero
         pointer = screenPointer
+        handedOff = false
+        hoverHandOff = false
+        activeLayer = when (payload.source) {
+            is DragSource.DrawerApp, is DragSource.DrawerFolder -> DragLayer.DRAWER
+            else -> DragLayer.HOME
+        }
         this.payload = payload
         updateHover()
     }
@@ -156,16 +201,26 @@ class HomeDragController {
         hoverKey = null
         val absorbs = hoverAbsorbs
         hoverAbsorbs = false
+        hoverHandOff = false
+        val wasHandedOff = handedOff
+        handedOff = false
         if (target == null) {
-            launchFlight(dragged, iconNow, originCenter ?: iconNow, FlightKind.BACK)
+            // A drawer app dropped nowhere on Home just fades; there is no home spot to return to.
+            val back = if (wasHandedOff) iconNow else originCenter ?: iconNow
+            launchFlight(dragged, iconNow, back, FlightKind.BACK)
+            onDragFinished(wasHandedOff)
             return
         }
         val destination = when (target) {
             is DropTarget.HomeCanvas -> tileRect(target.col, target.row)?.iconCenter()
-            else -> key?.let { targets[it]?.rect?.iconCenter() }
+            else -> key?.let { targets[it]?.rect()?.iconCenter() }
         } ?: iconNow
         launchFlight(dragged, iconNow, destination, if (absorbs) FlightKind.INTO_FOLDER else FlightKind.SETTLE)
-        onDrop(dragged, target)
+        when (target) {
+            is DropTarget.DrawerFolder, is DropTarget.DrawerEntry -> onDrawerDrop(dragged, target)
+            else -> onDrop(dragged, target)
+        }
+        onDragFinished(wasHandedOff)
     }
 
     fun cancel() {
@@ -175,7 +230,11 @@ class HomeDragController {
         hoverTarget = null
         hoverKey = null
         hoverAbsorbs = false
+        hoverHandOff = false
+        val wasHandedOff = handedOff
+        handedOff = false
         launchFlight(dragged, iconNow, originCenter ?: iconNow, FlightKind.BACK)
+        onDragFinished(wasHandedOff)
     }
 
     internal fun finishFlight(flight: IconFlight) {
@@ -200,29 +259,65 @@ class HomeDragController {
     private fun updateHover() {
         val dragged = payload ?: return
         val iconCenter = pointer - grabOffset
+
+        if (activeLayer == DragLayer.DRAWER && dragged.source is DragSource.DrawerApp) {
+            val zone = handOffCoords?.takeIf { it.isAttached }?.screenRect()
+            val overZone = zone != null && zone.contains(pointer)
+            hoverHandOff = overZone
+            if (overZone) {
+                activeLayer = DragLayer.HOME
+                handedOff = true
+                hoverHandOff = false
+                hoverKey = null
+                hoverTarget = null
+                hoverAbsorbs = false
+                onHandOffToHome()
+                return
+            }
+        }
+
         val hit = targets.entries
-            .filter { (key, t) -> key != dragged.sourceKey && t.rect.contains(iconCenter) }
+            .asSequence()
+            .filter { (key, t) ->
+                key != dragged.sourceKey && !key.startsWith(dragged.sourceKey + ":") && t.layer == activeLayer
+            }
             .filter { (_, t) -> accepts(dragged, t) }
-            .minByOrNull { (_, t) -> (t.rect.center - iconCenter).getDistanceSquared() }
+            .mapNotNull { (key, t) -> t.rect()?.takeIf { it.contains(iconCenter) }?.let { Triple(key, t, it) } }
+            // A drawer folder registers both "drop inside" and "reorder here"; dropping inside wins.
+            .minWithOrNull(
+                compareBy<Triple<String, RegisteredTarget, Rect>>(
+                    { (_, t, _) -> if (t.target is DropTarget.DrawerFolder) 0 else 1 },
+                    { (_, _, rect) -> (rect.center - iconCenter).getDistanceSquared() }
+                )
+            )
         if (hit != null) {
-            hoverKey = hit.key
-            hoverTarget = hit.value.target
-            hoverAbsorbs = when (hit.value.target) {
-                is DropTarget.HomeFolder, is DropTarget.HomeApp -> true
-                is DropTarget.DockSlot -> !dragged.isFolder && targetOccupied(hit.key)
-                is DropTarget.HomeCanvas -> false
+            val (key, t, _) = hit
+            hoverKey = key
+            hoverTarget = t.target
+            hoverAbsorbs = when (t.target) {
+                is DropTarget.HomeFolder, is DropTarget.HomeApp, is DropTarget.DrawerFolder -> true
+                is DropTarget.DockSlot -> !dragged.isFolder && targetOccupied(key)
+                is DropTarget.HomeCanvas, is DropTarget.DrawerEntry -> false
             }
             return
         }
         hoverKey = null
         hoverAbsorbs = false
-        hoverTarget = canvasCell(iconCenter)
+        hoverTarget = if (activeLayer == DragLayer.HOME && !isDrawerFolder(dragged)) canvasCell(iconCenter) else null
     }
 
-    private fun accepts(dragged: DragPayload, t: RegisteredTarget): Boolean = when (t.target) {
-        is DropTarget.DockSlot -> !dragged.isPinnedShortcut
+    private fun isDrawerFolder(dragged: DragPayload) = dragged.source is DragSource.DrawerFolder
+
+    private fun accepts(dragged: DragPayload, t: RegisteredTarget): Boolean = when (val target = t.target) {
+        is DropTarget.DockSlot -> !dragged.isPinnedShortcut && !isDrawerFolder(dragged)
         is DropTarget.HomeFolder, is DropTarget.HomeApp -> !dragged.isFolder && !dragged.isPinnedShortcut
-        is DropTarget.HomeCanvas -> true
+        is DropTarget.HomeCanvas -> !isDrawerFolder(dragged)
+        is DropTarget.DrawerFolder -> dragged.source is DragSource.DrawerApp
+        is DropTarget.DrawerEntry -> when (val source = dragged.source) {
+            is DragSource.DrawerApp -> source.categoryId == target.categoryId
+            is DragSource.DrawerFolder -> source.categoryId == target.categoryId
+            else -> false
+        }
     }
 
     private fun canvasCell(iconCenter: Offset): DropTarget.HomeCanvas? {
@@ -255,24 +350,32 @@ private fun Rect.iconCenter(): Offset = if (height > width * 0.9f) Offset(center
 private fun LayoutCoordinates.screenRect(): Rect = Rect(positionOnScreen(), size.toSize())
 
 /** Registers this element as a place an icon can be dropped. */
+@Suppress("UNUSED_PARAMETER")
 fun Modifier.homeDropTarget(
     controller: HomeDragController,
     key: String,
     target: DropTarget,
     acceptsFolders: Boolean = true,
-    occupiedByApp: Boolean = false
+    occupiedByApp: Boolean = false,
+    layer: DragLayer = DragLayer.HOME
 ): Modifier = composed {
     DisposableEffect(controller, key) {
         onDispose { controller.unregisterTarget(key); controller.setOccupied(key, false) }
     }
     androidx.compose.runtime.SideEffect { controller.setOccupied(key, occupiedByApp) }
     val latestTarget by rememberUpdatedState(target)
-    onGloballyPositioned { controller.registerTarget(key, it.screenRect(), latestTarget, acceptsFolders) }
+    onGloballyPositioned { controller.registerTarget(key, it, latestTarget, layer) }
 }
 
 /** Registers the home canvas, so drops between icons land on the grid cell under the icon. */
 fun Modifier.homeDropCanvas(controller: HomeDragController): Modifier =
-    onGloballyPositioned { controller.registerCanvas(it.screenRect()) }
+    onGloballyPositioned { controller.registerCanvas(it) }
+
+/** Marks the strip a drawer drag hovers to continue on the home screen. */
+fun Modifier.drawerHandOffZone(controller: HomeDragController): Modifier = composed {
+    DisposableEffect(controller) { onDispose { controller.registerHandOffZone(null) } }
+    onGloballyPositioned { controller.registerHandOffZone(it) }
+}
 
 /**
  * Tap to open, long-press and release for the action menu, long-press and move to drag.
