@@ -100,6 +100,15 @@ import dev.uzukip.launcher.ui.icons.LauncherIconGlyphs
 import dev.uzukip.launcher.ui.theme.GlassColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.runtime.rememberCoroutineScope
+import dev.uzukip.launcher.data.CustomIconImageStore
 
 @Composable
 fun AppActionDialog(
@@ -672,7 +681,33 @@ private fun AppEditDialog(
     val scheme = MaterialTheme.colorScheme
     val currentOverride = app.customIcon
     var name by remember(app.componentKey) { mutableStateOf(app.label) }
-    var useCustomIcon by remember(app.componentKey) { mutableStateOf(currentOverride != null) }
+    var iconMode by remember(app.componentKey) {
+        mutableStateOf(
+            when {
+                currentOverride == null -> IconEditMode.ORIGINAL
+                currentOverride.imageFile != null -> IconEditMode.IMAGE
+                else -> IconEditMode.GLYPH
+            }
+        )
+    }
+    var imageFile by remember(app.componentKey) { mutableStateOf(currentOverride?.imageFile) }
+    var importingImage by remember { mutableStateOf(false) }
+    var imageFailed by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        importingImage = true
+        imageFailed = false
+        scope.launch {
+            val stored = withContext(Dispatchers.IO) { CustomIconImageStore.import(context, uri) }
+            importingImage = false
+            if (stored != null) imageFile = stored else imageFailed = true
+        }
+    }
+    val launchPicker = {
+        pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
     var selectedGlyph by remember(app.componentKey) { mutableStateOf(currentOverride?.glyphKey ?: "star") }
     var selectedColor by remember(app.componentKey) { mutableStateOf(currentOverride?.backgroundColor ?: 0xFF3B82F6L) }
     val colorOptions = remember {
@@ -699,7 +734,22 @@ private fun AppEditDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (useCustomIcon) {
+                    if (iconMode == IconEditMode.IMAGE) {
+                        val previewApp = remember(app, imageFile) {
+                            app.copy(
+                                customIcon = imageFile?.let {
+                                    CustomIconOverride(selectedGlyph, selectedColor, imageFile = it)
+                                }
+                            )
+                        }
+                        AdaptiveAppIcon(
+                            app = previewApp,
+                            appRepository = appRepository,
+                            appearance = settings.iconAppearance,
+                            size = 52.dp,
+                            modifier = Modifier.clearAndSetSemantics {}
+                        )
+                    } else if (iconMode == IconEditMode.GLYPH) {
                         val bg = Color(selectedColor.toInt())
                         val fg = if (bg.luminance() > 0.55f) Color(0xFF121622) else Color.White
                         Box(
@@ -764,19 +814,53 @@ private fun AppEditDialog(
                     ) {
                         IconModeSegment(
                             label = "Original",
-                            selected = !useCustomIcon,
-                            onClick = { useCustomIcon = false },
+                            selected = iconMode == IconEditMode.ORIGINAL,
+                            onClick = { iconMode = IconEditMode.ORIGINAL },
                             modifier = Modifier.weight(1f)
                         )
                         IconModeSegment(
-                            label = "Custom",
-                            selected = useCustomIcon,
-                            onClick = { useCustomIcon = true },
+                            label = "Glyph",
+                            selected = iconMode == IconEditMode.GLYPH,
+                            onClick = { iconMode = IconEditMode.GLYPH },
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconModeSegment(
+                            label = "Image",
+                            selected = iconMode == IconEditMode.IMAGE,
+                            onClick = {
+                                iconMode = IconEditMode.IMAGE
+                                if (imageFile == null && !importingImage) launchPicker()
+                            },
                             modifier = Modifier.weight(1f)
                         )
                     }
 
-                    if (useCustomIcon) {
+                    if (iconMode == IconEditMode.IMAGE) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            FilledTonalButton(onClick = launchPicker, enabled = !importingImage) {
+                                Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (imageFile == null) "Choose image" else "Change image")
+                            }
+                            if (importingImage) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            }
+                        }
+                        Text(
+                            text = when {
+                                imageFailed -> "That image could not be read. Try another one."
+                                imageFile == null -> "Pick a picture from your gallery. It is cropped to a square and shaped like your other icons."
+                                else -> "Cropped to a square and shaped like your other icons."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (imageFailed) scheme.error else scheme.onSurfaceVariant
+                        )
+                    }
+
+                    if (iconMode == IconEditMode.GLYPH) {
                         Text("Color", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -833,13 +917,17 @@ private fun AppEditDialog(
                 onClick = {
                     val trimmed = name.trim()
                     val labelOverride = if (trimmed.isEmpty() || trimmed == app.defaultLabel) null else trimmed
-                    val iconOverride = if (useCustomIcon) {
-                        CustomIconOverride(glyphKey = selectedGlyph, backgroundColor = selectedColor)
-                    } else {
-                        null
+                    val iconOverride = when (iconMode) {
+                        IconEditMode.ORIGINAL -> null
+                        IconEditMode.GLYPH -> CustomIconOverride(glyphKey = selectedGlyph, backgroundColor = selectedColor)
+                        // No picture chosen yet: keep whatever icon the app had.
+                        IconEditMode.IMAGE -> imageFile?.let {
+                            CustomIconOverride(glyphKey = selectedGlyph, backgroundColor = selectedColor, imageFile = it)
+                        } ?: currentOverride
                     }
                     onSave(labelOverride, iconOverride)
-                }
+                },
+                enabled = !importingImage
             ) { Text("Save") }
         },
         dismissButton = {
@@ -847,6 +935,8 @@ private fun AppEditDialog(
         }
     )
 }
+
+private enum class IconEditMode { ORIGINAL, GLYPH, IMAGE }
 
 @Composable
 private fun IconModeSegment(

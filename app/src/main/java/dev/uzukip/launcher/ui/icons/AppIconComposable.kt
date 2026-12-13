@@ -36,6 +36,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.uzukip.launcher.data.AppRepository
+import dev.uzukip.launcher.data.CustomIconImageStore
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
 import dev.uzukip.launcher.diagnostics.CrashLogStore
 import dev.uzukip.launcher.model.AppInfo
 import dev.uzukip.launcher.model.IconAppearanceConfig
@@ -93,11 +96,38 @@ fun AdaptiveAppIcon(
         }
     }
 
+    val context = LocalContext.current
+    val imageFile = customIcon?.imageFile
+    val customImage by produceState<ImageBitmap?>(
+        initialValue = imageFile?.let { CustomIconImageStore.cachedOrNull(it) },
+        imageFile
+    ) {
+        value = imageFile?.let { name -> withContext(Dispatchers.IO) { CustomIconImageStore.load(context, name) } }
+    }
+
     Box(
         modifier = modifier.size(size),
         contentAlignment = Alignment.Center
     ) {
-        if (customIcon != null) {
+        val pictureIcon = customImage
+        if (customIcon != null && pictureIcon != null) {
+            val iconShape = remember(appearance.shape) { appearance.shape.toComposeShape() }
+            Image(
+                bitmap = pictureIcon,
+                contentDescription = app.label,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(iconShape)
+                    .then(
+                        if (appearance.glassBorderEnabled) {
+                            Modifier.border(1.dp, Color.White.copy(alpha = 0.28f), iconShape)
+                        } else {
+                            Modifier
+                        }
+                    )
+            )
+        } else if (customIcon != null) {
             val bgColor = Color(customIcon.backgroundColor.toInt())
             val fgColor = if (bgColor.luminance() > 0.55f) Color(0xFF121622) else Color.White
             val iconShape = remember(appearance.shape) { appearance.shape.toComposeShape() }

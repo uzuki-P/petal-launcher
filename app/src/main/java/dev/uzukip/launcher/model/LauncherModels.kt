@@ -33,10 +33,12 @@ data class DrawerCategory(
 @Serializable
 data class CustomIconOverride(
     val glyphKey: String,
-    val backgroundColor: Long = 0xFF3B82F6L
+    val backgroundColor: Long = 0xFF3B82F6L,
+    /** Picture chosen as the icon (a file in app storage); used instead of the glyph when set. */
+    val imageFile: String? = null
 ) {
     val cacheKey: String
-        get() = "${glyphKey}_$backgroundColor"
+        get() = "${glyphKey}_${backgroundColor}_${imageFile.orEmpty()}"
 }
 
 data class AppInfo(

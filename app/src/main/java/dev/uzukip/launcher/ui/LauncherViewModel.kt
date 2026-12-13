@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.uzukip.launcher.data.AppRepository
+import dev.uzukip.launcher.data.CustomIconImageStore
 import dev.uzukip.launcher.data.AppShortcutItem
 import dev.uzukip.launcher.data.BackupExportFormat
 import dev.uzukip.launcher.data.LauncherBackupManager
@@ -1162,6 +1163,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun setAppCustomIcon(packageName: String, customIcon: CustomIconOverride?) {
         viewModelScope.launch {
             prefsRepo.setAppIconOverride(packageName, customIcon)
+            // Drop pictures no icon uses any more (replaced, removed, or picked then cancelled).
+            val inUse = prefsRepo.current().appIconOverrides.values.mapNotNull { it.imageFile }.toSet()
+            withContext(Dispatchers.IO) { CustomIconImageStore.prune(getApplication(), inUse) }
             if (customIcon == null) {
                 showStatus("Restored default icon")
             } else {
