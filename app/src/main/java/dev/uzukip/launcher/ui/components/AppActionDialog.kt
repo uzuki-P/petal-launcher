@@ -39,9 +39,9 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.OpenWith
-import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
+import androidx.compose.material.icons.outlined.Shop
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Build
@@ -83,6 +83,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -129,8 +130,7 @@ fun AppActionDialog(
 ) {
     val scheme = MaterialTheme.colorScheme
     var pickingCategory by remember(app.componentKey) { mutableStateOf(false) }
-    var renamingApp by remember(app.componentKey) { mutableStateOf(false) }
-    var editingIcon by remember(app.componentKey) { mutableStateOf(false) }
+    var editingApp by remember(app.componentKey) { mutableStateOf(false) }
     var shortcuts by remember(app.componentKey) { mutableStateOf<List<AppShortcutItem>>(emptyList()) }
     var showAllShortcuts by remember(app.componentKey) { mutableStateOf(false) }
     val allCategories = settings.allDrawerCategories
@@ -195,18 +195,6 @@ fun AppActionDialog(
                                     text = if (isHidden) "Hidden app" else currentCategoryLabel,
                                     color = scheme.onSurfaceVariant,
                                     style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    onDismiss()
-                                    onOpenAppInfo()
-                                }
-                            ) {
-                                Icon(
-                                    Icons.Outlined.Info,
-                                    contentDescription = "App info",
-                                    tint = scheme.onSurfaceVariant
                                 )
                             }
                             if (!app.isSystemApp) {
@@ -387,53 +375,60 @@ fun AppActionDialog(
                             modifier = Modifier.padding(horizontal = 16.dp)
                         )
 
-                        // Quick actions pill row: Rename, Edit icon, Hide / Unhide
-                        val hasHideAction = (isHidden && onUnhideApp != null) || (!isHidden && onRequestHideApp != null)
-                        if (onRenameApp != null || onEditAppIcon != null || hasHideAction) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (onRenameApp != null) {
-                                    AppQuickActionChip(
-                                        icon = Icons.Outlined.Edit,
-                                        label = "Rename",
-                                        onClick = { renamingApp = true },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                if (onEditAppIcon != null) {
-                                    AppQuickActionChip(
-                                        icon = Icons.Outlined.Palette,
-                                        label = "Edit icon",
-                                        onClick = { editingIcon = true },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                if (isHidden && onUnhideApp != null) {
-                                    AppQuickActionChip(
-                                        icon = Icons.Outlined.Visibility,
-                                        label = "Unhide",
-                                        onClick = {
-                                            onDismiss()
-                                            onUnhideApp()
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                } else if (!isHidden && onRequestHideApp != null) {
-                                    AppQuickActionChip(
-                                        icon = Icons.Outlined.VisibilityOff,
-                                        label = "Hide",
-                                        onClick = {
-                                            onDismiss()
-                                            onRequestHideApp()
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
+                        // Quick actions pill row: Edit, Hide / Unhide, Play Store, App info
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (onRenameApp != null || onEditAppIcon != null) {
+                                AppQuickActionChip(
+                                    icon = Icons.Outlined.Edit,
+                                    label = "Edit",
+                                    onClick = { editingApp = true },
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
+                            if (isHidden && onUnhideApp != null) {
+                                AppQuickActionChip(
+                                    icon = Icons.Outlined.Visibility,
+                                    label = "Unhide",
+                                    onClick = {
+                                        onDismiss()
+                                        onUnhideApp()
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else if (!isHidden && onRequestHideApp != null) {
+                                AppQuickActionChip(
+                                    icon = Icons.Outlined.VisibilityOff,
+                                    label = "Hide",
+                                    onClick = {
+                                        onDismiss()
+                                        onRequestHideApp()
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            AppQuickActionChip(
+                                icon = Icons.Outlined.Shop,
+                                label = "Store",
+                                onClick = {
+                                    onDismiss()
+                                    appRepository.openPlayStoreListing(app.packageName)
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            AppQuickActionChip(
+                                icon = Icons.Outlined.Info,
+                                label = "App info",
+                                onClick = {
+                                    onDismiss()
+                                    onOpenAppInfo()
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
                         }
 
                         // Unified Organize & Placement list (Category, Folder, Move, Home, Dock)
@@ -637,59 +632,198 @@ fun AppActionDialog(
         }
     }
 
-    if (renamingApp && onRenameApp != null) {
-        AppRenameDialog(
-            currentLabel = app.label,
-            defaultLabel = app.defaultLabel,
-            onDismiss = { renamingApp = false },
-            onSave = { newLabel ->
-                renamingApp = false
+    if (editingApp && (onRenameApp != null || onEditAppIcon != null)) {
+        AppEditDialog(
+            app = app,
+            appRepository = appRepository,
+            settings = settings,
+            canRename = onRenameApp != null,
+            canEditIcon = onEditAppIcon != null,
+            onDismiss = { editingApp = false },
+            onSave = { newLabel, newIcon ->
+                editingApp = false
                 onDismiss()
-                onRenameApp(newLabel)
-            }
-        )
-    }
-
-    if (editingIcon && onEditAppIcon != null) {
-        AppIconOverrideDialog(
-            appLabel = app.label,
-            currentOverride = app.customIcon,
-            onDismiss = { editingIcon = false },
-            onSave = { override ->
-                editingIcon = false
-                onDismiss()
-                onEditAppIcon(override)
+                if (onRenameApp != null && newLabel != app.label.takeIf { it != app.defaultLabel }) {
+                    onRenameApp(newLabel)
+                }
+                if (onEditAppIcon != null && newIcon != app.customIcon) {
+                    onEditAppIcon(newIcon)
+                }
             }
         )
     }
 }
 
+/**
+ * Combined rename + icon editor. [onSave] receives the label override (null = default label)
+ * and the icon override (null = original app icon).
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AppRenameDialog(
-    currentLabel: String,
-    defaultLabel: String,
+private fun AppEditDialog(
+    app: AppInfo,
+    appRepository: AppRepository,
+    settings: LauncherSettings,
+    canRename: Boolean,
+    canEditIcon: Boolean,
     onDismiss: () -> Unit,
-    onSave: (String?) -> Unit
+    onSave: (String?, CustomIconOverride?) -> Unit
 ) {
-    var name by remember(currentLabel) { mutableStateOf(currentLabel) }
+    val scheme = MaterialTheme.colorScheme
+    val currentOverride = app.customIcon
+    var name by remember(app.componentKey) { mutableStateOf(app.label) }
+    var useCustomIcon by remember(app.componentKey) { mutableStateOf(currentOverride != null) }
+    var selectedGlyph by remember(app.componentKey) { mutableStateOf(currentOverride?.glyphKey ?: "star") }
+    var selectedColor by remember(app.componentKey) { mutableStateOf(currentOverride?.backgroundColor ?: 0xFF3B82F6L) }
+    val colorOptions = remember {
+        listOf(
+            0xFF3B82F6L, 0xFF5B6CE1L, 0xFF8B5CF6L, 0xFF2E7D6FL,
+            0xFFD96B43L, 0xFFB4536CL, 0xFFEAB308L, 0xFF1C2338L,
+            0xFFF2F4F8L
+        )
+    }
+    val originalApp = remember(app) { app.copy(customIcon = null) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Rename app") },
+        title = { Text("Edit app") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    singleLine = true,
-                    label = { Text("App label") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (currentLabel != defaultLabel) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (useCustomIcon) {
+                        val bg = Color(selectedColor.toInt())
+                        val fg = if (bg.luminance() > 0.55f) Color(0xFF121622) else Color.White
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(bg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = LauncherIconGlyphs.resolve(selectedGlyph),
+                                contentDescription = null,
+                                tint = fg,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    } else {
+                        AdaptiveAppIcon(
+                            app = originalApp,
+                            appRepository = appRepository,
+                            appearance = settings.iconAppearance,
+                            size = 52.dp,
+                            modifier = Modifier.clearAndSetSemantics {}
+                        )
+                    }
+                    if (canRename) {
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it },
+                            singleLine = true,
+                            label = { Text("Name") },
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else {
+                        Text(
+                            text = app.label,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                if (canRename && name.trim() != app.defaultLabel) {
                     TextButton(
-                        onClick = { onSave(null) },
+                        onClick = { name = app.defaultLabel },
                         contentPadding = PaddingValues(horizontal = 4.dp)
                     ) {
-                        Text("Restore default ($defaultLabel)")
+                        Text("Restore default name (${app.defaultLabel})")
+                    }
+                }
+
+                if (canEditIcon) {
+                    Text("Icon", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(scheme.surfaceContainerHighest)
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        IconModeSegment(
+                            label = "Original",
+                            selected = !useCustomIcon,
+                            onClick = { useCustomIcon = false },
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconModeSegment(
+                            label = "Custom",
+                            selected = useCustomIcon,
+                            onClick = { useCustomIcon = true },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    if (useCustomIcon) {
+                        Text("Color", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            colorOptions.forEach { argb ->
+                                val isSelected = selectedColor == argb
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(argb.toInt()))
+                                        .then(
+                                            if (isSelected) Modifier.border(2.5.dp, scheme.primary, CircleShape)
+                                            else Modifier.border(1.dp, scheme.outlineVariant, CircleShape)
+                                        )
+                                        .clickable(role = Role.Button) { selectedColor = argb }
+                                )
+                            }
+                        }
+
+                        Text("Glyph", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            LauncherIconGlyphs.all.forEach { glyph ->
+                                val isSelected = selectedGlyph == glyph.key
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            if (isSelected) scheme.primaryContainer else scheme.surfaceContainerHighest
+                                        )
+                                        .clickable(role = Role.Button) { selectedGlyph = glyph.key },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = glyph.icon,
+                                        contentDescription = glyph.label,
+                                        tint = if (isSelected) scheme.onPrimaryContainer else scheme.onSurface,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -698,7 +832,13 @@ private fun AppRenameDialog(
             Button(
                 onClick = {
                     val trimmed = name.trim()
-                    onSave(if (trimmed.isEmpty() || trimmed == defaultLabel) null else trimmed)
+                    val labelOverride = if (trimmed.isEmpty() || trimmed == app.defaultLabel) null else trimmed
+                    val iconOverride = if (useCustomIcon) {
+                        CustomIconOverride(glyphKey = selectedGlyph, backgroundColor = selectedColor)
+                    } else {
+                        null
+                    }
+                    onSave(labelOverride, iconOverride)
                 }
             ) { Text("Save") }
         },
@@ -708,128 +848,28 @@ private fun AppRenameDialog(
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AppIconOverrideDialog(
-    appLabel: String,
-    currentOverride: CustomIconOverride?,
-    onDismiss: () -> Unit,
-    onSave: (CustomIconOverride?) -> Unit
+private fun IconModeSegment(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
-    var selectedGlyph by remember(currentOverride) { mutableStateOf(currentOverride?.glyphKey ?: "star") }
-    var selectedColor by remember(currentOverride) { mutableStateOf(currentOverride?.backgroundColor ?: 0xFF3B82F6L) }
-    val colorOptions = remember {
-        listOf(
-            0xFF3B82F6L, 0xFF5B6CE1L, 0xFF8B5CF6L, 0xFF2E7D6FL,
-            0xFFD96B43L, 0xFFB4536CL, 0xFFEAB308L, 0xFF1C2338L,
-            0xFFF2F4F8L
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) scheme.secondaryContainer else Color.Transparent,
+        contentColor = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+        modifier = modifier
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 9.dp),
+            textAlign = TextAlign.Center
         )
     }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Edit icon") },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 380.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    val bg = Color(selectedColor.toInt())
-                    val fg = if (bg.luminance() > 0.55f) Color(0xFF121622) else Color.White
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(bg),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = LauncherIconGlyphs.resolve(selectedGlyph),
-                            contentDescription = null,
-                            tint = fg,
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
-                    Text(
-                        text = appLabel,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Text("Color", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    colorOptions.forEach { argb ->
-                        val isSelected = selectedColor == argb
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(Color(argb.toInt()))
-                                .then(
-                                    if (isSelected) Modifier.border(2.5.dp, scheme.primary, CircleShape)
-                                    else Modifier.border(1.dp, scheme.outlineVariant, CircleShape)
-                                )
-                                .clickable(role = Role.Button) { selectedColor = argb }
-                        )
-                    }
-                }
-
-                Text("Icon", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    LauncherIconGlyphs.all.forEach { glyph ->
-                        val isSelected = selectedGlyph == glyph.key
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    if (isSelected) scheme.primaryContainer else scheme.surfaceContainerHighest
-                                )
-                                .clickable(role = Role.Button) { selectedGlyph = glyph.key },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = glyph.icon,
-                                contentDescription = glyph.label,
-                                tint = if (isSelected) scheme.onPrimaryContainer else scheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onSave(CustomIconOverride(glyphKey = selectedGlyph, backgroundColor = selectedColor)) }
-            ) { Text("Apply") }
-        },
-        dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (currentOverride != null) {
-                    TextButton(onClick = { onSave(null) }) { Text("Restore") }
-                }
-                TextButton(onClick = onDismiss) { Text("Cancel") }
-            }
-        }
-    )
 }
 
 @Composable

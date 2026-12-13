@@ -187,6 +187,25 @@ class AppRepository(private val context: Context) {
         }.getOrDefault(false)
     }
 
+    fun openPlayStoreListing(packageName: String): Boolean {
+        val marketIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$packageName")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (runCatching { context.startActivity(marketIntent) }.isSuccess) {
+            return true
+        }
+        return runCatching {
+            val webIntent = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("https://play.google.com/store/apps/details?id=$packageName")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(webIntent)
+            true
+        }.getOrDefault(false)
+    }
+
     fun expandNotificationsPanel() {
         runCatching {
             val service = context.getSystemService("statusbar") ?: return
