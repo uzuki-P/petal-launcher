@@ -17,6 +17,8 @@ import dev.uzukip.launcher.model.DragSource
 import dev.uzukip.launcher.model.DropTarget
 import dev.uzukip.launcher.ui.home.DragLayer
 import dev.uzukip.launcher.ui.home.DragPayload
+import kotlinx.coroutines.delay
+import dev.uzukip.launcher.ui.home.DrawerReorderPreview
 import dev.uzukip.launcher.ui.home.HomeDragController
 import dev.uzukip.launcher.ui.home.drawerHandOffZone
 import dev.uzukip.launcher.ui.home.dropHoverHighlight
@@ -1020,7 +1022,11 @@ fun AppDrawerSheet(
     pendingDragReorder?.let { (category, fromKey, toKey) ->
         CustomSortProtectionDialog(
             categoryLabel = category.label,
-            onDismiss = { pendingDragReorder = null },
+            onDismiss = {
+                pendingDragReorder = null
+                // Declined: the icons slide back to the sorted order.
+                dragController?.drawerPreview = null
+            },
             onConfirmCustomOrder = {
                 pendingDragReorder = null
                 // Saving the moved order also switches the category to custom order.
@@ -1427,6 +1433,48 @@ private fun DrawerGrid(
     val labelFontSize = settings.drawerLabelSizeSp.coerceIn(10, 16).sp
     val labelLines = if (settings.drawerTwoLineLabels) 2 else 1
 
+    // Drag-to-reorder: show the previewed order while an entry is dragged within this category.
+    val preview = dragController?.drawerPreview?.takeIf { dragCategoryId != null && it.categoryId == dragCategoryId }
+    val shownEntries = remember(entries, preview) {
+        if (preview == null) {
+            entries
+        } else {
+            val byKey = entries.associateBy { it.orderKey }
+            val ordered = preview.keys.mapNotNull { byKey[it] }
+            if (ordered.size == entries.size) ordered else entries
+        }
+    }
+    if (dragController != null && dragCategoryId != null) {
+        val hoverKey = dragController.hoverKey
+        val hoverTarget = dragController.hoverTarget
+        LaunchedEffect(hoverKey) {
+            val over = hoverTarget as? DropTarget.DrawerEntry ?: return@LaunchedEffect
+            if (over.categoryId != dragCategoryId) return@LaunchedEffect
+            val movingKey = when (val source = dragController.payload?.source) {
+                is DragSource.DrawerApp -> source.orderKey
+                is DragSource.DrawerFolder -> source.orderKey
+                else -> null
+            } ?: return@LaunchedEffect
+            // A short dwell keeps icons from shuffling while the finger just passes over them.
+            // An app heading into a folder crosses the folder's edge first, so wait longer there.
+            val overFolderEdge = hoverKey?.endsWith(":entry") == true
+            val draggingApp = dragController.payload?.source is DragSource.DrawerApp
+            delay(if (overFolderEdge && draggingApp) 420 else 140)
+            val keys = entries.map { it.orderKey }
+            val base = dragController.drawerPreview
+                ?.takeIf { it.categoryId == dragCategoryId && it.movingKey == movingKey }
+                ?: DrawerReorderPreview(dragCategoryId, movingKey, keys, keys)
+            dragController.drawerPreview = base.movedOnto(over.orderKey)
+        }
+        // The saved order arrived (or the category changed): drop the preview.
+        LaunchedEffect(entries) {
+            val current = dragController.drawerPreview
+            if (!dragController.isDragging && current?.categoryId == dragCategoryId) {
+                dragController.drawerPreview = null
+            }
+        }
+    }
+
     CompositionLocalProvider(LocalLayoutDirection provides gridDirection) {
         LazyVerticalGrid(
             state = gridState,
@@ -1472,7 +1520,7 @@ private fun DrawerGrid(
                     }
                 }
             } else {
-                items(entries, key = { it.orderKey }) { entry ->
+                items(shownEntries, key = { it.orderKey }) { entry ->
                     val isSelected = isReordering && selectedMoveKey == entry.orderKey
                     val tileHighlight = when {
                         isSelected -> Modifier
@@ -1488,9 +1536,9 @@ private fun DrawerGrid(
                                 val app = entry.app
                                 val dragKey = drawerDragKey(entry.orderKey)
                                 val hidden = dragController?.isHidden(dragKey) == true
-                                val hovered = dragController?.hoverKey == dragKey
                                 Box(
                                     modifier = Modifier
+                                        .animateItem(fadeInSpec = null, fadeOutSpec = null)
                                         .clip(RoundedCornerShape(12.dp))
                                         .then(tileHighlight)
                                         .then(
@@ -1560,7 +1608,6 @@ private fun DrawerGrid(
                                                         target = DropTarget.DrawerEntry(dragCategoryId, entry.orderKey),
                                                         layer = DragLayer.DRAWER
                                                     )
-                                                    .dropHoverHighlight(hovered = hovered, absorbs = false)
                                             } else {
                                                 Modifier
                                             }
@@ -1616,7 +1663,8 @@ private fun DrawerGrid(
                                     dragCategoryId = dragCategoryId,
                                     orderKey = entry.orderKey,
                                     onDragLongPress = { onFolderActions(entry.folder) },
-                                    onHaptic = onHaptic
+                                    onHaptic = onHaptic,
+                                    modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
                                 )
                             }
                         }
@@ -1652,12 +1700,12 @@ private fun FolderTile(
     dragCategoryId: String? = null,
     orderKey: String = "",
     onDragLongPress: () -> Unit = onLongClick,
-    onHaptic: () -> Unit = {}
+    onHaptic: () -> Unit = {},
+    modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
     val hidden = dragController?.isHidden(dragKey) == true
     val hovered = dragController?.hoverKey == dragKey
-    val entryHovered = dragController?.hoverKey == "$dragKey:entry"
     val iconSize = settings.drawerIconSizeDp.coerceIn(40, 64).dp
     val labelFontSize = settings.drawerLabelSizeSp.coerceIn(10, 16).sp
     val labelLines = if (settings.drawerTwoLineLabels) 2 else 1
@@ -1709,7 +1757,7 @@ private fun FolderTile(
             .padding(innerPadding)
     }
     Box(
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .then(highlightModifier)
             .then(
@@ -1752,9 +1800,15 @@ private fun FolderTile(
                 modifier = Modifier
                     .then(
                         if (dragController != null) {
-                            // An app dropped here goes inside; a folder dropped here swaps places.
+                            // The middle of the icon takes an app inside; its edges reorder around it.
                             Modifier
-                                .homeDropTarget(dragController, dragKey, DropTarget.DrawerFolder(folder.id), layer = DragLayer.DRAWER)
+                                .homeDropTarget(
+                                    dragController,
+                                    dragKey,
+                                    DropTarget.DrawerFolder(folder.id),
+                                    layer = DragLayer.DRAWER,
+                                    hitInset = 0.14f
+                                )
                                 .then(
                                     if (dragCategoryId != null) {
                                         Modifier.homeDropTarget(
@@ -1767,7 +1821,7 @@ private fun FolderTile(
                                         Modifier
                                     }
                                 )
-                                .dropHoverHighlight(hovered = hovered || entryHovered, absorbs = hovered)
+                                .dropHoverHighlight(hovered = hovered, absorbs = true)
                         } else {
                             Modifier
                         }

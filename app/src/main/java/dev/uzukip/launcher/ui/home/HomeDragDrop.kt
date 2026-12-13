@@ -84,10 +84,44 @@ enum class DragLayer { HOME, DRAWER }
 private class RegisteredTarget(
     var coords: LayoutCoordinates,
     var target: DropTarget,
-    val layer: DragLayer
+    val layer: DragLayer,
+    /** Fraction of the shorter side trimmed from each edge for hit-testing. */
+    var hitInset: Float = 0f
 ) {
     /** Read live: home shifts while the drawer opens or hands a drag over. */
-    fun rect(): Rect? = if (coords.isAttached) coords.screenRect() else null
+    fun rect(): Rect? {
+        if (!coords.isAttached) return null
+        val r = coords.screenRect()
+        return if (hitInset > 0f) r.deflate(r.minDimension * hitInset) else r
+    }
+}
+
+/**
+ * Live reorder preview inside one drawer category: [keys] is the order currently shown, with
+ * [movingKey] (the dragged entry) at its previewed spot. [originalKeys] is the saved order.
+ */
+data class DrawerReorderPreview(
+    val categoryId: String,
+    val movingKey: String,
+    val keys: List<String>,
+    val originalKeys: List<String>
+) {
+    /** The entry to pass to a reorder so the saved order matches this preview, or null if unchanged. */
+    fun dropTargetKey(): String? {
+        val index = keys.indexOf(movingKey)
+        val toKey = originalKeys.getOrNull(index) ?: return null
+        return toKey.takeIf { it != movingKey }
+    }
+
+    /** Moves [movingKey] onto the spot [overKey] holds in the shown order. */
+    fun movedOnto(overKey: String): DrawerReorderPreview {
+        val to = keys.indexOf(overKey)
+        if (to < 0 || overKey == movingKey) return this
+        val next = keys.toMutableList()
+        next.remove(movingKey)
+        next.add(to, movingKey)
+        return copy(keys = next)
+    }
 }
 
 /**
@@ -143,17 +177,30 @@ class HomeDragController {
 
     private var handedOff = false
 
+    /**
+     * Order the drawer grid shows while an entry is dragged within its category. Set by the grid
+     * after a short hover; kept after the drop until the saved order catches up or is declined.
+     */
+    var drawerPreview by mutableStateOf<DrawerReorderPreview?>(null)
+
     val isDragging: Boolean get() = payload != null
 
     fun isHidden(key: String): Boolean = payload?.sourceKey == key || key in hiddenKeys
 
-    internal fun registerTarget(key: String, coords: LayoutCoordinates, target: DropTarget, layer: DragLayer) {
+    internal fun registerTarget(
+        key: String,
+        coords: LayoutCoordinates,
+        target: DropTarget,
+        layer: DragLayer,
+        hitInset: Float = 0f
+    ) {
         val existing = targets[key]
         if (existing != null && existing.layer == layer) {
             existing.coords = coords
             existing.target = target
+            existing.hitInset = hitInset
         } else {
-            targets[key] = RegisteredTarget(coords, target, layer)
+            targets[key] = RegisteredTarget(coords, target, layer, hitInset)
         }
     }
 
@@ -204,6 +251,22 @@ class HomeDragController {
         hoverHandOff = false
         val wasHandedOff = handedOff
         handedOff = false
+        val preview = drawerPreview
+        if (!wasHandedOff && preview != null && (target == null || target is DropTarget.DrawerEntry)) {
+            // Within a category the drop commits whatever order is being previewed.
+            val toKey = preview.dropTargetKey()
+            val home = targets[dragged.sourceKey]?.rect()?.iconCenter() ?: originCenter ?: iconNow
+            if (toKey == null) {
+                drawerPreview = null
+                launchFlight(dragged, iconNow, home, FlightKind.BACK)
+            } else {
+                launchFlight(dragged, iconNow, home, FlightKind.SETTLE)
+                onDrawerDrop(dragged, DropTarget.DrawerEntry(preview.categoryId, toKey))
+            }
+            onDragFinished(false)
+            return
+        }
+        if (target !is DropTarget.DrawerEntry) drawerPreview = null
         if (target == null) {
             // A drawer app dropped nowhere on Home just fades; there is no home spot to return to.
             val back = if (wasHandedOff) iconNow else originCenter ?: iconNow
@@ -233,6 +296,7 @@ class HomeDragController {
         hoverHandOff = false
         val wasHandedOff = handedOff
         handedOff = false
+        drawerPreview = null
         launchFlight(dragged, iconNow, originCenter ?: iconNow, FlightKind.BACK)
         onDragFinished(wasHandedOff)
     }
@@ -271,6 +335,7 @@ class HomeDragController {
                 hoverKey = null
                 hoverTarget = null
                 hoverAbsorbs = false
+                drawerPreview = null
                 onHandOffToHome()
                 return
             }
@@ -357,14 +422,15 @@ fun Modifier.homeDropTarget(
     target: DropTarget,
     acceptsFolders: Boolean = true,
     occupiedByApp: Boolean = false,
-    layer: DragLayer = DragLayer.HOME
+    layer: DragLayer = DragLayer.HOME,
+    hitInset: Float = 0f
 ): Modifier = composed {
     DisposableEffect(controller, key) {
         onDispose { controller.unregisterTarget(key); controller.setOccupied(key, false) }
     }
     androidx.compose.runtime.SideEffect { controller.setOccupied(key, occupiedByApp) }
     val latestTarget by rememberUpdatedState(target)
-    onGloballyPositioned { controller.registerTarget(key, it, latestTarget, layer) }
+    onGloballyPositioned { controller.registerTarget(key, it, latestTarget, layer, hitInset) }
 }
 
 /** Registers the home canvas, so drops between icons land on the grid cell under the icon. */
