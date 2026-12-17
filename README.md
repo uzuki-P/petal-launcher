@@ -7,8 +7,9 @@ A clean, modern Android home screen launcher inspired by Smart Launcher 6, built
 
 ## Download
 
-- **GitHub Releases**: Download the latest signed APK from [Releases](https://github.com/uzuki-P/petal-launcher/releases/latest).
-- **CI Builds (main branch)**: Download the latest automated APK artifact from [GitHub Actions (Build Android APK)](https://github.com/uzuki-P/petal-launcher/actions/workflows/build-apk.yml).
+- **Direct APK Download (Latest)**: [Download petal-launcher.apk](https://github.com/uzuki-P/petal-launcher/releases/latest/download/petal-launcher.apk)
+- **GitHub Releases**: Browse all versions and release notes on [Releases](https://github.com/uzuki-P/petal-launcher/releases/latest).
+- **CI Builds (main branch)**: View automated workflow runs and build artifacts on [GitHub Actions (Build Android APK)](https://github.com/uzuki-P/petal-launcher/actions/workflows/build-apk.yml).
 
 ## Screenshots
 
